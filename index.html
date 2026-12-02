@@ -29,6 +29,8 @@
   .panel { position: fixed; pointer-events: none; font-size: 12.5px; line-height: 1.45; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb, var(--background) 74%, transparent); box-sizing: border-box; }
   #world { top: 12px; left: 12px; width: 330px; max-height: calc(100vh - 300px); overflow: hidden; }
   #threats { top: 12px; right: 12px; width: 340px; max-height: calc(100vh - 70px); overflow: hidden; }
+  #syslabels { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }
+  .slab { position: absolute; left: 0; top: 0; font-size: 11px; white-space: nowrap; text-shadow: 0 0 6px var(--background), 0 0 2px var(--background); }
   #log { position: fixed; bottom: 30px; left: 12px; width: min(560px, calc(100vw - 380px)); font-size: 12px; pointer-events: none; }
   #keys { position: fixed; bottom: 8px; left: 50%; transform: translateX(-50%); font-size: 11.5px; white-space: nowrap; pointer-events: none; }
   #tip { position: fixed; display: none; pointer-events: none; font-size: 12px; padding: 6px 9px; border-radius: 8px; background: color-mix(in srgb, var(--background) 88%, transparent); border: 1px solid color-mix(in srgb, var(--foreground) 20%, transparent); max-width: 280px; }
@@ -113,7 +115,8 @@
 <div id="tip"></div>
 <div id="banner"></div>
 <div id="live"></div>
-<div id="keys" class="dim">1–4 speed · V map · G graphs · click a nation or F to follow · drag or ←→↑↓ turn · scroll or +/− zoom · Esc pause · ? help</div>
+<div id="syslabels" style="display:none"></div>
+<div id="keys" class="dim">1–4 speed · O planets · V map · G graphs · click a nation or F to follow · drag or ←→↑↓ turn · scroll or +/− zoom · Esc pause · ? help</div>
 
 <div id="title" class="screen show"><div>
   <h1>EARTHRISE</h1>
@@ -148,6 +151,7 @@
   <table>
     <tr class="notlive"><td class="key">1 2 3 4</td><td>Speed: 1×, 4×, 16×, 64×</td></tr>
     <tr><td class="key">V</td><td>Map: Earth from orbit, nations, faiths, ideologies</td></tr>
+    <tr><td class="key">O</td><td>Switch between Earth and the solar system: colonies, fleets and wars between worlds. Click a world to follow it</td></tr>
     <tr><td class="key">G</td><td>History graphs on or off</td></tr>
     <tr><td class="key">Click / F</td><td>Follow a nation: the camera tracks it and its story is pinned. F or a click on the sea lets go</td></tr>
     <tr><td class="key">Mouse drag / ← → ↑ ↓</td><td>Turn the globe</td></tr>
@@ -297,7 +301,7 @@ addEventListener('resize', () => {
 const ACTIONS = {
   left: ['ArrowLeft', 'KeyA'], right: ['ArrowRight', 'KeyD'], up: ['ArrowUp', 'KeyW'], down: ['ArrowDown', 'KeyS'],
   action: ['Space', 'Enter'], pause: ['Escape', 'KeyP'], leave: ['KeyQ'], mute: ['KeyM'], help: ['Slash'],
-  speed1: ['Digit1'], speed2: ['Digit2'], speed3: ['Digit3'], speed4: ['Digit4'], map: ['KeyV'], zoomIn: ['Equal', 'NumpadAdd'], zoomOut: ['Minus', 'NumpadSubtract'], auto: ['KeyA'], fresh: ['KeyN'], graphs: ['KeyG'], follow: ['KeyF'],
+  speed1: ['Digit1'], speed2: ['Digit2'], speed3: ['Digit3'], speed4: ['Digit4'], map: ['KeyV'], zoomIn: ['Equal', 'NumpadAdd'], zoomOut: ['Minus', 'NumpadSubtract'], auto: ['KeyA'], fresh: ['KeyN'], graphs: ['KeyG'], system: ['KeyO'], follow: ['KeyF'],
 };
 const _held = new Set(), _pressed = new Set(), _stepPressed = new Set();
 let _inStep = false;
@@ -575,7 +579,9 @@ const TECHS = [
   T('neural', 'Neural links', 11, ['agi', 'nanotech'], 'minds wired to machines'),
   T('dyson', 'Dyson swarm', 12, ['mining', 'nanotech'], 'harvest the sun itself'), T('antimatter', 'Antimatter', 12, ['dyson'], 'the densest fuel there is'),
   T('outer', 'Outer colonies', 12, ['mars', 'mining'], 'moons of Jupiter and Saturn'), T('upload', 'Mind uploading', 12, ['neural', 'longevity'], 'a mind outlives its body'),
-  T('starship', 'Starships', 13, ['antimatter', 'outer'], 'ships to other stars'),
+  T('torch', 'Fusion drives', 11, ['fusion', 'reusable'], 'ships that cross the system in weeks'), T('closedloop', 'Closed ecologies', 11, ['geneedit', 'habitats'], 'colonies that feed themselves'),
+  T('terraform', 'Terraforming', 12, ['mars', 'nanotech', 'geneedit'], 'remake a dead world into a living one'),
+  T('starship', 'Starships', 13, ['antimatter', 'outer', 'torch'], 'ships to other stars'), T('starlift', 'Star lifting', 13, ['dyson', 'antimatter'], 'pull matter from the sun to steady it'),
 ];
 const TECH = Object.fromEntries(TECHS.map(t => [t.id, t]));
 const ERA_COST = [0, 15e3, 2.8e6, 3.4e6, 3.6e6, 4.5e6, 6e6, 9e6, 12e6, 18e6, 40e6, 8e8, 3e9, 8e9];
@@ -602,7 +608,8 @@ const DRIVE = {
   lunarbase: p => 0.3 + p.g.explore, gridshield: p => 0.3 + p.w.stats.blackouts * 1.5, geoeng: p => clamp(p.w.clim.dT - 0.8, 0, 3),
   defense: p => (p.w.doom?.type === 'asteroid' && p.w.doom.seen && p.w.year >= p.w.doom.start) || (p.w.great?.type === 'impact' && p.w.great.seen) ? 12 : 0.4,
   habitats: p => 0.3 + p.g.explore + p.doomed * 4, mars: p => 0.3 + p.g.explore + p.doomed * 4, arcology: p => 0.3 + p.doomed * 8,
-  outer: p => 0.3 + p.g.explore + p.doomed * 3, starship: p => 0.5 + p.g.explore + p.doomed * 5, dyson: p => 0.6 + p.doomed,
+  outer: p => 0.3 + p.g.explore + p.doomed * 3, torch: p => 0.4 + p.g.explore + p.doomed * 2, closedloop: p => 0.5 + p.doomed * 2, terraform: p => 0.3 + p.g.explore + p.doomed * 3,
+  starlift: p => 0.2 + (p.w.doom && (p.w.doom.type === 'sun' || p.w.doom.type === 'swell') && p.w.doom.seen ? 10 : 0), starship: p => 0.5 + p.g.explore + p.doomed * 5, dyson: p => 0.6 + p.doomed,
 };
 
 const GENES = ['aggr', 'curio', 'open', 'caution', 'auth', 'expand', 'explore', 'greed'];
@@ -642,7 +649,7 @@ function makeWorld(E, seed) {
     rad: new Float32Array(M), toxic: new Uint8Array(M), flooded: new Uint8Array(M), fallout: new Float32Array(M), drought: new Float32Array(M),
     pols: [], nextId: 1, wars: [], log: [], events: [], milestones: [], known: new Set(), firstContact: new Set(),
     clim: { dT: 0, co2: 280, winter: 0, sea: 0, sun: 0, seaExtra: 0 }, doom: null, great: null, ai: null, aiBan: 0, plagues: [],
-    space: { sats: 0, stations: 0, orbit: 0, moon: 0, mars: 0, belt: 0, dyson: 0, ships: [], colonies: 0, firsts: {} },
+    space: { sats: 0, stations: 0, orbit: 0, moon: 0, mars: 0, belt: 0, dyson: 0, ships: [], colonies: 0, firsts: {} }, sol: newSol(),
     stats: { peakPop: 0, deaths: { famine: 0, war: 0, plague: 0, disaster: 0, nuclear: 0, ai: 0 }, wars: 0, collapses: 0, blackouts: 0, catastrophes: [], popHistory: [] },
     end: null, todayAt: null, dirty: true, step: 0,
     faiths: [], figures: [], lost: new Map(), dark: null, routes: [], routeVer: 0,
@@ -705,7 +712,7 @@ function log(w, text, kind = 'info', cell = null) {
 // ---------------------------------------------------------------- land and food
 function cellTemp(w, i) {
   const E = w.E, c = w.clim;
-  return E.temp[i] + c.dT * (1 + Math.abs(E.lat[i]) / 60) - c.winter * (w.strainAt?.[i] === 2 ? 4 : 9) - c.sun * 45;
+  return E.temp[i] + c.dT * (1 + Math.abs(E.lat[i]) / 60) - c.winter * (w.strainAt?.[i] === 2 ? 4 : 9) - c.sun * 45 + (c.heat ?? 0);
 }
 function cellWet(w, i) {
   const E = w.E, t = cellTemp(w, i);
@@ -1756,12 +1763,13 @@ const GREAT = {
   chill: { name: 'The sun falters', short: 'Faltering sun' },
   bloom: { name: 'A toxic bloom spreads across the land', short: 'Toxic bloom' },
   deluge: { name: 'The ice caps collapse and the seas rise', short: 'The Deluge' },
+  surge: { name: 'The sun flares brighter', short: 'Solar surge' },
 };
 function greatStep(w, dt) {
   const E = w.E, c = w.clim;
   if (!w.great && chance(1 / 4500, dt)) {
     const types = Object.keys(GREAT), type = types[Math.floor(rnd() * types.length)];
-    const len = { impact: 60 + Math.round(rnd() * 60), chill: 300 + Math.round(rnd() * 500), bloom: 400 + Math.round(rnd() * 600), deluge: 300 + Math.round(rnd() * 400) }[type];
+    const len = { impact: 60 + Math.round(rnd() * 60), chill: 300 + Math.round(rnd() * 500), bloom: 400 + Math.round(rnd() * 600), deluge: 300 + Math.round(rnd() * 400), surge: 300 + Math.round(rnd() * 500) }[type];
     w.great = { type, start: w.year, end: w.year + len, seen: false, deflected: false, project: 0 };
     w.stats.catastrophes.push({ year: w.year, name: GREAT[type].short });
     w.events.push({ type: 'doom' });
@@ -1785,6 +1793,7 @@ function greatStep(w, dt) {
   const p = clamp((w.year - g.start) / (g.end - g.start), 0, 1);
   if (g.type === 'chill') c.sun = Math.max(w.doom?.type === 'sun' ? c.sun : 0, 0.28 * Math.sin(Math.PI * p));
   if (g.type === 'deluge') c.seaExtra = 85 * p + (c.seaBase ?? 0);
+  if (g.type === 'surge') c.surge = 0.25 * Math.sin(Math.PI * p);
   if (g.type === 'bloom') {
     if (p < 0.55) spreadToxic(w, (0.01 + p * 0.03) * dt);
     else { const r = (p - 0.5) * 0.08 * dt; for (const i of E.lands) if (w.toxic[i] && rnd() < r) w.toxic[i] = 0; w.dirty = true; }
@@ -1794,7 +1803,7 @@ function greatStep(w, dt) {
     planetaryDefense(w, g, dt, 1, 'great');
   }
   if (g.type !== 'impact' && w.year - g.start > 50 && !openThreat(w, 'great')?.migr) {
-    const T = openThreat(w, 'great'); if (T) { T.migr = 1; act(w, 'great', g.type === 'chill' ? 'People abandon the cold lands and crowd toward the equator' : g.type === 'deluge' ? 'Coastal cities are abandoned; people move inland and uphill' : 'Farmers flee the poisoned land'); }
+    const T = openThreat(w, 'great'); if (T) { T.migr = 1; act(w, 'great', g.type === 'chill' ? 'People abandon the cold lands and crowd toward the equator' : g.type === 'surge' ? 'People flee the scorching tropics toward the poles' : g.type === 'deluge' ? 'Coastal cities are abandoned; people move inland and uphill' : 'Farmers flee the poisoned land'); }
   }
   if (g.type === 'chill' && w.pols.some(q => has(q, 'fusion'))) act(w, 'great', 'Fusion-powered greenhouses keep crops growing without sunlight');
   if (w.year >= g.end) {
@@ -1817,6 +1826,7 @@ function greatStep(w, dt) {
       } else if (g.type !== 'impact') closeThreat(w, 'great', lost < 0.3, `Survived, losing ${Math.round(lost * 100)}% of the population. ${lost < 0.3 ? 'They adapted fast enough' : 'They could only endure it'}`);
     }
     if (g.type === 'chill') { c.sun = w.doom?.type === 'sun' ? c.sun : 0; log(w, 'The sun burns steady again', 'good'); }
+    if (g.type === 'surge') { c.surge = 0; log(w, 'The sun calms', 'good'); }
     if (g.type === 'deluge') { c.seaBase = c.seaExtra; log(w, 'The seas stop rising. The old coastlines are gone forever', 'bad'); }
     w.great = null;
   }
@@ -1848,13 +1858,14 @@ function planetaryDefense(w, d, dt, size, key) {
 // One true end may come, late and slowly: millennia of warning. Only those who leave or seal themselves in survive it.
 const DOOMS = {
   sun: { name: 'The sun is dying', short: 'Dying Sun', end: 'The sun gutters. The oceans freeze over.' },
+  swell: { name: 'The sun is swelling', short: 'Swelling Sun', end: 'The swollen sun boils the oceans away.' },
   asteroid: { name: 'A planet-killer is coming', short: 'Planet-killer', end: 'Impact. The crust melts and the surface dies.' },
   toxic: { name: 'The Great Bloom has begun', short: 'Great Bloom', end: 'The bloom covers every continent. Nothing outside can breathe.' },
 };
 function newDoom(w) {
   const types = Object.keys(DOOMS), type = types[Math.floor(rnd() * types.length)];
-  const start = Math.round(13000 + -Math.log(1 - rnd()) * 15000);
-  const len = type === 'asteroid' ? 400 + Math.round(rnd() * 600) : 2500 + Math.round(rnd() * 3500);
+  const start = Math.round(13000 + -Math.log(1 - rnd()) * 10000);
+  const len = type === 'asteroid' ? 400 + Math.round(rnd() * 600) : type === 'swell' ? 1500 + Math.round(rnd() * 2500) : 2500 + Math.round(rnd() * 3500);
   return { type, start, end: start + len, seen: false, deflected: false, project: 0 };
 }
 const doomP = w => w.doom ? clamp((w.year - w.doom.start) / (w.doom.end - w.doom.start), 0, 1) : 0;
@@ -1880,6 +1891,8 @@ function doomStep(w, dt) {
     else log(w, `Scientists agree: within ${(d.end - w.year).toLocaleString()} years the Earth will be dead. Seal the cities, or leave`, 'doom');
   }
   if (d.type === 'sun') w.clim.sun = Math.max(w.clim.sun, p * p);
+  if (d.type === 'swell' && w.known.has('torch')) act(w, 'doom', 'People move outward, to the moons of Jupiter and Saturn, where the swollen sun will be kind');
+  if (d.type === 'sun' && w.known.has('fusion')) act(w, 'doom', 'Fusion reactors become the only sun that matters');
   if (d.type === 'toxic') { if (!d.seeded) { d.seeded = true; for (let k = 0; k < 4; k++) w.toxic[E.lands[Math.floor(rnd() * E.lands.length)]] = 1; } spreadToxic(w, (0.002 + p * 0.03) * dt); }
   if (d.type === 'asteroid') planetaryDefense(w, d, dt, 2.5, 'doom');
   if (d.seen) {
@@ -1901,6 +1914,7 @@ function doomStep(w, dt) {
     }
     if (d.type === 'asteroid') { w.clim.winter = 1.6; for (const i of E.lands) { w.forest[i] = 0; w.fallout[i] = 1; } }
     if (d.type === 'sun') w.clim.sun = 1;
+    if (d.type === 'swell') for (const i of E.lands) w.forest[i] = 0;
     if (d.type === 'toxic') for (const i of E.lands) w.toxic[i] = 1;
     w.planetDead = true;
     const off = offWorld(w), T = openThreat(w, 'doom');
@@ -2241,43 +2255,578 @@ function changedPeople(w) {
   w.events.push({ type: 'mutant', cell: c });
 }
 
-// ---------------------------------------------------------------- off the planet
+// ---------------------------------------------------------------- off the planet: the solar system
+// Beyond Earth people settle the Moon, Mars, the asteroids and the outer moons: one colony per world.
+// A colony starts as a possession of an Earth nation (its sponsor). It can break away, join a union with
+// its neighbours, fight over water and metal, fall to its own AI, starve under a blockade or be wiped out.
+// Every disaster a colony survives can teach it an adaptation, which makes the next one hurt less.
+// The sun can dim or swell (`solLum`), moving the warm band of the system inward or outward.
+// Fleets (`f.fleet`, ships) are built from each faction's economy and fight where `f.at` says they are.
+const B = (id, name, adj, folk, au, parent, zone, need, K0, K1, t0, tt, icy = false, surf = 0) => ({ id, name, adj, folk, au, parent, zone, need, K0, K1, t0, tt, icy, surf });
+const BODIES = [
+  B('orbit', 'Earth orbit', 'Orbital', 'Ringborn', 1, 'earth', 'inner', ['habitats'], 2e6, 4e7, 288, null),
+  B('luna', 'the Moon', 'Lunar', 'Moonborn', 1, 'earth', 'inner', ['lunarbase'], 2e4, 6e6, 250, null),
+  B('mars', 'Mars', 'Martian', 'Rustborn', 1.52, null, 'inner', ['mars'], 1e6, 4e7, 210, 285, false, 2.5e9),
+  B('venus', 'Venus', 'Venusian', 'Cloudborn', 0.72, null, 'inner', ['habitats', 'torch'], 2e5, 1.5e7, 737, 295, false, 3e9),
+  B('mercury', 'Mercury', 'Mercurian', 'Sunborn', 0.39, null, 'inner', ['outer'], 1e5, 6e6, 440, null, false, 4e8),
+  B('ceres', 'Ceres', 'Cererean', 'Voidborn', 2.77, null, 'belt', ['mining'], 5e5, 5e7, 168, null, true, 1e8),
+  B('psyche', 'Psyche', 'Psychean', 'Ironborn', 2.92, null, 'belt', ['mining'], 2e5, 2.5e7, 160, null),
+  B('europa', 'Europa', 'Europan', 'Tideborn', 5.2, 'jupiter', 'jovian', ['outer'], 3e5, 2.5e7, 102, null, true, 6e8),
+  B('ganymede', 'Ganymede', 'Ganymedean', 'Iceborn', 5.2, 'jupiter', 'jovian', ['outer'], 4e5, 3.5e7, 110, null, true, 8e8),
+  B('callisto', 'Callisto', 'Callistan', 'Iceborn', 5.2, 'jupiter', 'jovian', ['outer'], 3e5, 2.5e7, 134, null, true, 5e8),
+  B('titan', 'Titan', 'Titanian', 'Hazeborn', 9.5, 'saturn', 'saturnian', ['outer'], 5e5, 4e7, 94, 268, false, 1.5e9),
+  B('enceladus', 'Enceladus', 'Enceladan', 'Iceborn', 9.5, 'saturn', 'saturnian', ['outer', 'torch'], 1e5, 6e6, 75, null, true, 6e7),
+  B('triton', 'Triton', 'Tritonian', 'Nightborn', 30, 'neptune', 'far', ['outer', 'torch', 'antimatter'], 1e5, 6e6, 38, null, true, 1e8),
+];
+const BODY = Object.fromEntries(BODIES.map(b => [b.id, b]));
+const ZONE_NAME = { inner: 'Inner Worlds', belt: 'Belt', jovian: 'Jovian', saturnian: 'Saturnian', far: 'Farside', outer: 'Outer Worlds' };
+const OUTER_ZONES = new Set(['belt', 'jovian', 'saturnian', 'far']);
+// what a free colony calls itself, and how it is run
+const FREE_GOV = [['Republic', 'republic'], ['Free State', 'republic'], ['Commonwealth', 'republic'], ['Directorate', 'directorate'], ['Syndicate', 'syndicate'], ['Commune', 'commune'], ['Assembly', 'commune']];
+const SOL_GOV = { republic: { name: 'free republic', aggr: 0 }, directorate: { name: 'military directorate', aggr: 0.25 }, syndicate: { name: 'mining syndicate', aggr: 0.1 },
+  commune: { name: 'commune', aggr: -0.2 }, union: { name: 'union of worlds', aggr: 0 }, mind: { name: 'run by its own AI', aggr: -0.15 }, machine: { name: 'machine intelligence', aggr: 1 }, earth: { name: 'Earth possession', aggr: 0 } };
+// Disasters a colony can suffer. Surviving one can teach its adaptation (`ad`).
+const ADAPT = {
+  deep: 'deep habitats dug under the rock', shield: 'radiation shielding', closed: 'closed-loop farms and seed vaults', grid: 'redundant power grids',
+  filter: 'bio-filters in the air supply', anchor: 'ice-anchored cities that ride the quakes', cool: 'sunshades and heat sinks', warm: 'fusion heating for the long cold',
+  eco: 'slow, careful terraforming', charter: 'a fair charter that keeps the peace',
+};
+const DISASTERS = {
+  breach: { ad: 'deep', w: (c) => BODY[c.body].id === 'orbit' ? 0.5 : 1, text: b => `A dome breach on ${b}: the air roars out` },
+  blight: { ad: 'closed', w: c => 0.6 + (1 - c.self) * 1.5, text: b => `Blight sweeps the sealed farms of ${b}` },
+  flare: { ad: 'shield', w: c => clamp(1.2 / BODY[c.body].au, 0.15, 3), text: b => `A solar storm scours ${b} with radiation` },
+  quake: { ad: 'anchor', w: c => BODY[c.body].icy ? 1.4 : 0, text: b => `An ice quake splits the colony on ${b}` },
+  reactor: { ad: 'grid', w: () => 0.7, text: b => `A fusion plant fails on ${b}, and the cold comes in` },
+  plague: { ad: 'filter', w: c => c.pop > 1e5 ? 0.8 : 0.2, text: b => `A new plague spreads through the recycled air of ${b}` },
+  meteor: { ad: 'shield', w: c => BODY[c.body].zone === 'belt' || BODY[c.body].id === 'luna' || BODY[c.body].parent === 'jupiter' ? 0.8 : 0.2, text: b => `A meteor swarm hammers ${b}` },
+  riot: { ad: 'charter', w: c => (1 - c.stab) * 2, text: b => `Riots tear through ${b}` },
+  heat: { ad: 'cool', w: (c, w) => clamp((bodyTemp(w, c.body) - 360) / 40, 0, 4), text: b => `The swollen sun bakes ${b}: cooling fails` },
+  cold: { ad: 'warm', w: (c, w) => clamp((0.75 - w.sol.lum) * 4, 0, 3), text: b => `The fading sun leaves ${b} in the dark: heating fails` },
+  tfail: { ad: 'eco', w: c => c.terra > 0.04 && c.terra < 1 ? 1.5 : 0, text: b => pickText([`The engineered microbes on ${b} run wild and foul the new air`, `The young atmosphere of ${b} bleeds away into space`, `Superstorms tear across half-made ${b}`]) },
+};
+const ucf = s => s ? s[0].toUpperCase() + s.slice(1) : s;
+const pickText = list => list[Math.floor(rnd() * list.length)];
+
+function newSol() {
+  return { cols: [], facs: [], wars: [], nextId: 1, lum: 1, lift: 0, starCols: 0, firsts: {}, peakOff: 0, lostCols: 0, earthEmpty: null, stats: { battles: 0, shipsLost: 0, rocks: 0, freed: 0, founded: 0 } };
+}
+const solCol = (w, body) => w.sol.cols.find(c => c.body === body && !c.lost);
+const facOf = (w, id) => w.sol.facs.find(f => f.id === id);
+const facCols = (w, f) => w.sol.cols.filter(c => !c.lost && c.fac === f.id);
+const facName = (w, f) => f.kind === 'earth' ? (polOf(w, f.pol) ? title(polOf(w, f.pol)) : f.name) : f.name;
+const colName = c => BODY[c.body].name;
+const isMachine = f => f?.kind === 'machine';
+// a body's surface temperature (kelvin): its own, or the terraformed one, scaled by how bright the sun is
+function bodyTemp(w, id) {
+  const b = BODY[id], c = solCol(w, id);
+  const base = b.tt && c ? b.t0 + (b.tt - b.t0) * c.terra : b.t0;
+  return base * Math.pow(w.sol.lum, 0.25);
+}
+const habT = T => T < 220 || T > 345 ? 0 : T < 255 ? (T - 220) / 35 : T > 310 ? (345 - T) / 35 : 1;
+
+function solFaction(w, kind, o) {
+  const f = { id: w.sol.nextId++, kind, name: o.name ?? '', pol: o.pol ?? null, gov: o.gov ?? kind, aggr: o.aggr ?? 0.4, greed: o.greed ?? 0.5, home: o.home ?? 'earth', at: o.home ?? 'earth',
+    fleet: o.fleet ?? 0, econ: 0, born: w.year, dead: null, hue: rnd(), peak: 0, lost: 0 };
+  w.sol.facs.push(f);
+  return f;
+}
+// the faction that speaks for an Earth nation off-world, made the first time it needs one
+function earthFac(w, p) {
+  let f = w.sol.facs.find(x => x.kind === 'earth' && x.pol === p.id && !x.dead);
+  if (!f) f = solFaction(w, p.gov === 'machine' ? 'machine' : 'earth', { pol: p.id, name: title(p), aggr: p.genes.aggr, greed: p.genes.greed, gov: p.gov === 'machine' ? 'machine' : 'earth' });
+  return f;
+}
+function freeName(w, c, zone) {
+  const [noun, gov] = FREE_GOV[Math.floor(rnd() * FREE_GOV.length)];
+  let name = zone ? `the ${ZONE_NAME[zone]} ${['Compact', 'League', 'Accord', 'Union', 'Concord'][Math.floor(rnd() * 5)]}` : `the ${BODY[c.body].adj} ${noun}`;
+  if (w.sol.facs.some(f => !f.dead && f.name === name)) name = `the ${makeName()} ${zone ? 'Compact' : noun}`;
+  return [name, zone ? 'union' : gov];
+}
+
+function solStep(w, dt) {
+  const S = w.sol, s = w.space;
+  // found new colonies
+  for (const b of BODIES) {
+    if (solCol(w, b.id) || !b.need.every(id => w.known.has(id))) continue;
+    if (S.cols.some(c => c.body === b.id && c.lost && w.year - c.lost < 60)) continue;
+    const T = bodyTemp(w, b.id);
+    if (T > 520) continue;                                     // nobody settles a furnace
+    const sponsors = w.pols.filter(p => p.gov !== 'machine' && b.need.every(id => has(p, id)));
+    const freeF = S.facs.filter(f => !f.dead && f.kind !== 'earth' && !isMachine(f) && facCols(w, f).some(c => c.pop > 2e5));
+    if (!sponsors.length && !freeF.length) continue;
+    if (!chance(b.zone === 'inner' ? 0.06 : 0.035, dt)) continue;
+    const fromEarth = sponsors.length && (!freeF.length || rnd() < 0.7);
+    const f = fromEarth ? earthFac(w, pickW(sponsors, p => p.gdp * (0.3 + p.genes.explore))) : pickW(freeF, f => f.econ + 1);
+    const c = { id: S.nextId++, body: b.id, fac: f.id, pop: 2000, founded: w.year, self: 0.05, stab: 0.8, terra: 0, adapt: [], folk: null, block: 0, cut: 0, ai: null, lost: null, peak: 0, hist: [], events: [], quake: 0 };
+    S.cols.push(c); S.stats.founded++;
+    solLog(w, c, `${ucf(facName(w, f))} founds the first settlement on ${b.name}`, 'space');
+    w.events.push({ type: 'sfound', body: b.id });
+    if (!S.firsts.found) { S.firsts.found = w.year; }
+    if (b.id === 'mars' && !s.firsts.mars) s.firsts.mars = w.year;
+  }
+  // economies and fleets
+  const navy = w.known.has('torch') || w.known.has('habitats');
+  for (const f of S.facs) {
+    if (f.dead) continue;
+    const p = f.pol != null ? polOf(w, f.pol) : null;
+    const cols = facCols(w, f);
+    let econ = cols.reduce((a, c) => a + c.pop * 800 * (0.5 + c.self) * (c.block > w.year ? 0.3 : 1), 0) / 1e10;
+    if (p) econ += p.gdp / 1e10 * (isMachine(f) ? 0.6 : 0.25);
+    if (isMachine(f) && p) econ += (w.ai?.cap ?? 30) * p.ncells * 0.02;
+    f.econ = econ;
+    // an Earth nation that is gone leaves its colonies to fend for themselves
+    if (p) f.cap = p.cap;
+    if (f.pol != null && !p) {
+      if (!cols.length) { f.dead = w.year; continue; }
+      const heir = f.kind === 'earth' && f.cap != null && w.owner[f.cap] >= 0 ? polOf(w, w.owner[f.cap]) : null;
+      if (heir && heir.gov !== 'machine') {
+        const h = earthFac(w, heir);
+        for (const c of cols) c.fac = h.id;
+        h.fleet += f.fleet; f.fleet = 0; f.dead = w.year;
+        solLogW(w, `${ucf(f.name)} falls on Earth. Its colonies (${cols.map(c => BODY[c.body].name).join(', ')}) pass to ${title(heir)}`, 'space');
+        continue;
+      }
+      if (f.kind === 'earth') { for (const c of cols) colonyFree(w, c, 'orphan'); f.dead = w.year; continue; }
+      if (isMachine(f) && f.home === 'earth') { f.pol = null; f.home = cols[0].body; f.at = f.home; }
+    }
+    if (f.pol == null && !cols.length) { f.dead = w.year; if (isMachine(f)) solLogW(w, `${ucf(f.name)} is destroyed. No thinking machine is left anywhere in the system`, 'good'); continue; }
+    if (cols.length && (f.home === 'earth' ? !p : !cols.some(c => c.body === f.home))) f.home = [...cols].sort((a, b) => b.pop - a.pop)[0].body;
+    if (navy) {
+      const atWar = S.wars.some(x => x.a === f.id || x.b === f.id);
+      const mil = clamp(0.2 + f.aggr + (SOL_GOV[f.gov]?.aggr ?? 0), 0.1, 1.5) * (atWar ? 2.5 : 1) * (w.known.has('torch') ? 1 : 0.4);
+      f.fleet += dt * (econ * 0.009 * mil - f.fleet * 0.03);
+      f.fleet = Math.max(0, f.fleet);
+    }
+    f.peak = Math.max(f.peak, f.fleet);
+    if (!atWarAny(w, f) && f.at !== f.home && chance(0.3, dt)) f.at = f.home;
+  }
+  for (const c of S.cols) if (!c.lost) colonyStep(w, c, dt);
+  solPolitics(w, dt);
+  solWars(w, dt);
+  solAI(w, dt);
+  if (w.step % 5 === 0) solSpread(w);
+  solResearch(w, dt);
+  solReturn(w, dt);
+  // the old counters, kept for the view of Earth and its sky
+  const pop = id => solCol(w, id)?.pop ?? 0;
+  s.orbit = pop('orbit'); s.moon = pop('luna'); s.mars = pop('mars');
+  s.belt = S.cols.reduce((a, c) => a + (!c.lost && !['orbit', 'luna', 'mars'].includes(c.body) ? c.pop : 0), 0);
+  S.peakOff = Math.max(S.peakOff, offWorld(w));
+  if (w.step % 20 === 0) for (const c of S.cols) if (!c.lost) { c.hist.push([w.year, Math.round(c.pop)]); if (c.hist.length > 160) c.hist = c.hist.filter((_, k) => k % 2 === 0 || k === c.hist.length - 1); }
+}
+const atWarAny = (w, f) => w.sol.wars.some(x => x.a === f.id || x.b === f.id);
+
+function solLog(w, c, text, kind = 'space') {
+  log(w, text, kind);
+  if (c) { c.events.unshift({ year: w.year, text, kind }); if (c.events.length > 12) c.events.length = 12; }
+}
+const solLogW = (w, text, kind = 'space') => log(w, text, kind);
+
+// the sun: a dying sun dims, a swelling one brightens; star lifting, once known, softens either
+function solSun(w, dt) {
+  const S = w.sol, d = w.doom, c = w.clim;
+  let lum = 1 - 0.92 * clamp(c.sun, 0, 1);
+  if (d?.type === 'swell' && w.year >= d.start) {
+    const p = doomP(w);
+    lum *= w.year < d.end ? 1 + 0.6 * p : Math.min(40, 1.6 * Math.exp((w.year - d.end) / 450));
+  }
+  if (d && (d.type === 'sun' || d.type === 'swell') && d.seen && w.known.has('starlift')) {
+    if (!S.firsts.lift) { S.firsts.lift = w.year; solLogW(w, 'Star lifters begin to pull matter from the sun, to steady it', 'future'); act(w, 'doom', 'Star lifters work to steady the sun'); }
+    S.lift = Math.min(0.5, S.lift + dt * 0.0003 * (1 + Math.min(3, S.facs.reduce((a, f) => a + (f.dead ? 0 : f.econ), 0) / 500)));
+  }
+  lum *= 1 + (c.surge ?? 0);
+  lum = 1 + (lum - 1) * (1 - S.lift);
+  // the swelling sun heats the Earth as well
+  c.heat = lum > 1 ? 288 * (Math.pow(lum, 0.25) - 1) * 0.8 : 0;
+  if (Math.abs(lum - S.lum) > 1e-9) {
+    const was = S.lum; S.lum = lum;
+    for (const b of BODIES) {
+      const T = bodyTemp(w, b.id), Tw = T * Math.pow(was / lum, 0.25);
+      if (b.icy && T >= 250 && Tw < 250) solLogW(w, `The ice of ${b.name} melts in the swollen sun's light. Open seas form`, 'good');
+      if (T >= 420 && Tw < 420 && solCol(w, b.id)) solLogW(w, `${ucf(b.name)} is becoming too hot to live on`, 'doom');
+    }
+  }
+}
+
+function colonyStep(w, c, dt) {
+  const S = w.sol, b = BODY[c.body], f = facOf(w, c.fac);
+  const T = bodyTemp(w, c.body), ad = id => c.adapt.includes(id);
+  // how many it can hold: domes and habitats, then open land on a terraformed or thawed world
+  let K = w.known.has('nanotech') ? b.K1 : b.K0;
+  if (w.known.has('closedloop')) K *= 1.5;
+  if (w.known.has('arcology')) K *= 1.3;
+  if (!w.known.has('fusion')) K *= clamp(S.lum / (b.au * b.au), 0.1, 1);
+  const hotLimit = ad('cool') ? 520 : 420, coldBad = clamp((0.6 - S.lum) * 2, 0, 1) * (ad('warm') ? 0.3 : 1);
+  if (b.id !== 'orbit' && T > hotLimit) K *= clamp(1 - (T - hotLimit) / 160, 0, 1) * (ad('deep') ? 1 : 0.6) + (ad('deep') ? 0.1 : 0);
+  K *= 1 - coldBad * 0.5;
+  if (b.surf) {
+    const open = b.tt ? c.terra : b.icy ? clamp((T - 240) / 30, 0, 1) : clamp((T - 240) / 40, 0, 1) * 0.5;
+    K += b.surf * open * habT(T);
+  }
+  c.K = K;
+  // sponsor ties: colonists and supplies from Earth while the sponsor lives
+  const p = f?.kind === 'earth' ? polOf(w, f.pol) : null;
+  const cut = c.block > w.year || (!p && c.self < 0.7 && f?.kind === 'earth');
+  c.self = Math.min(1, c.self + dt * 0.003 * (w.known.has('closedloop') ? 3 : 1) * (w.known.has('nanotech') ? 1.6 : 1) * (ad('closed') ? 1.5 : 1));
+  let n = c.pop;
+  if (n < K) n += n * 0.022 * dt * (1 - n / K);
+  else { const d = (n - K) * Math.min(1, 0.1 * dt); n -= d; w.stats.deaths.famine += d; }
+  if (cut) { const d = n * 0.05 * (1 - c.self) * dt; n -= d; w.stats.deaths.famine += d; }
+  if (p && n < K && !w.planetDead) {
+    const doomed = w.doom?.seen && w.year >= w.doom.start && !w.doom.over ? 25 : 1;
+    const go = Math.min(K - n, p.pop * 1e-5 * doomed * (has(p, 'torch') ? 3 : 1)) * dt;
+    if (go > 0) { n += go; emigrate(w, p, go); }
+  }
+  c.pop = Math.max(0, n);
+  c.peak = Math.max(c.peak, c.pop);
+  c.stab += (clamp(0.85 - (cut ? 0.3 : 0) - (c.pop > K * 1.05 ? 0.2 : 0) - (atWarAny(w, f ?? {}) ? 0.15 : 0) + (ad('charter') ? 0.15 : 0), 0.05, 1) - c.stab) * Math.min(1, 0.05 * dt);
+  // children born here change: after a few generations they are a people of their own
+  if (!c.folk && w.year - c.founded > 120 && c.pop > 1e4) {
+    c.folk = b.folk;
+    solLog(w, c, `Children born on ${b.name} can no longer bear Earth's gravity. A new people: the ${b.folk}`, 'future');
+  }
+  // terraforming
+  if (b.tt && w.known.has('terraform') && c.pop > 1e5 && c.terra < 1 && f && !isMachine(f)) {
+    const was = c.terra;
+    c.terra = Math.min(1, c.terra + dt * 0.0012 * (ad('eco') ? 0.6 : 1) * clamp(f.econ / 15, 0.2, 1.5) * (w.ai?.outcome === 'partner' ? 1.5 : 1) * (habT(bodyTemp(w, c.body)) > 0 || c.terra < 0.5 ? 1 : 0.3));
+    if (!c.tfStart) { c.tfStart = w.year; solLog(w, c, `Terraforming begins on ${b.name}`, 'future'); S.firsts.terra ??= w.year; }
+    for (const [k, t] of [[0.25, `The first rain falls on ${b.name}`], [0.5, `Shallow seas fill the lowlands of ${b.name}`], [0.75, `Forests spread across ${b.name}`], [1, `People walk under the open sky of ${b.name} without suits. A second Earth`]])
+      if (was < k && c.terra >= k && (c.tfMax ?? 0) < k) { c.tfMax = k; solLog(w, c, t, 'good'); if (k === 1) w.stats.catastrophes.push({ year: w.year, name: `${b.name} terraformed` }); }
+  }
+  // the sun can undo a terraformed world
+  if (b.tt && c.terra > 0 && (T < 230 || T > 360) && chance(0.05, dt)) {
+    c.terra = Math.max(0, c.terra - 0.05);
+    if (!c.sunHurt) { c.sunHurt = true; solLog(w, c, `${ucf(b.name)}'s new seas ${T < 230 ? 'freeze over' : 'start to boil away'} as the sun changes`, 'bad'); }
+  }
+  // disasters
+  if (chance(1 / 110, dt)) colonyDisaster(w, c);
+  if (c.pop < 30) colonyLost(w, c, cut ? 'starved, cut off from everyone' : 'died out');
+}
+function emigrate(w, p, n) {
+  if (!p.cells.length || p.pop <= 0) return;
+  const f = Math.min(0.5, n / p.pop);
+  for (const i of p.cells) w.pop[i] *= 1 - f;
+}
+
+function colonyDisaster(w, c) {
+  const keys = Object.keys(DISASTERS), d = pickW(keys, k => DISASTERS[k].w(c, w));
+  if (!DISASTERS[d].w(c, w)) return;
+  const D = DISASTERS[d], had = c.adapt.includes(D.ad);
+  let sev = (0.03 + rnd() * rnd() * 0.5) * (had ? 0.25 : 1) * (c.folk && (d === 'flare' || d === 'meteor') ? 0.7 : 1);
+  if (d === 'riot') sev *= 0.4;
+  const dead = c.pop * sev;
+  c.pop -= dead; w.stats.deaths.disaster += dead;
+  if (d === 'tfail') c.terra = Math.max(0, c.terra - (0.04 + rnd() * 0.15) * (had ? 0.3 : 1));
+  if (d === 'riot') c.stab = Math.max(0.05, c.stab - 0.2);
+  const big = sev > 0.15 && dead > 2e4;
+  if (big || rnd() < 0.08) solLog(w, c, `${D.text(BODY[c.body].name)}${dead > 50 ? `: ${fmtN(dead)} die` : ''}${had ? `. Thanks to ${ADAPT[D.ad]}, most survive` : ''}`, big ? 'bad' : 'info');
+  w.events.push({ type: 'sdis', body: c.body, big });
+  if (!had && c.pop > 30 && rnd() < 0.5) {
+    c.adapt.push(D.ad);
+    solLog(w, c, `${ucf(BODY[c.body].name)} learns from it: ${ADAPT[D.ad]}`, 'good');
+  }
+}
+function colonyLost(w, c, why) {
+  if (c.lost) return;
+  c.lost = w.year; c.pop = 0; w.sol.lostCols++;
+  solLog(w, c, `The colony on ${BODY[c.body].name} is gone: it ${why}`, 'doom');
+  w.stats.catastrophes.push({ year: w.year, name: `${BODY[c.body].name} colony lost` });
+  w.events.push({ type: 'slost', body: c.body });
+}
+// a colony breaks away: on its own (independence), or because its Earth nation is gone (orphan)
+function colonyFree(w, c, how) {
+  const S = w.sol, old = facOf(w, c.fac);
+  const [name, gov] = freeName(w, c);
+  const f = solFaction(w, 'free', { name, gov, aggr: clamp(0.25 + rnd() * 0.5 + (SOL_GOV[gov]?.aggr ?? 0), 0.05, 1), greed: rnd(), home: c.body, fleet: how === 'orphan' ? (old?.fleet ?? 0) / Math.max(1, facCols(w, old).length) : 0 });
+  c.fac = f.id;
+  if (how === 'orphan') solLog(w, c, `With ${old ? facName(w, old) : 'its homeland'} gone, ${BODY[c.body].name} stands alone as ${name}`, 'space');
+  return f;
+}
+
+// independence, unions and wars
+function solPolitics(w, dt) {
+  const S = w.sol;
+  for (const c of S.cols) {
+    if (c.lost) continue;
+    const f = facOf(w, c.fac);
+    if (f?.kind !== 'earth') continue;
+    const p = polOf(w, f.pol);
+    if (!p || c.pop < 1e6 || (c.crushed ?? -1e9) > w.year - 80) continue;
+    const far = BODY[c.body].parent === 'earth' ? 0.3 : 1 + Math.log2(BODY[c.body].au + 1) * 0.4;
+    const rate = 0.0015 * far * (0.4 + c.self) * (c.folk ? 2 : 1) * (0.4 + p.genes.auth) * (c.adapt.includes('charter') ? 0.5 : 1) * (1.4 - c.stab) * (w.wars.some(x => x.a === p.id || x.b === p.id) ? 1.5 : 1);
+    if (!chance(rate, dt)) continue;
+    const nf = colonyFree(w, c, 'rising');
+    nf.fleet = f.fleet * clamp(c.pop * 800 / 1e10 / (f.econ + 1) + 0.1 + (c.risings ?? 0) * 0.08, 0.1, 0.6);   // the garrison joins the rising
+    c.risings = (c.risings ?? 0) + 1;
+    f.fleet -= nf.fleet;
+    S.stats.freed++;
+    w.stats.catastrophes.push({ year: w.year, name: `${BODY[c.body].name} breaks away` });
+    if (p.genes.aggr + p.genes.auth * 0.5 + rnd() * 0.5 - (p.gov === 'democracy' || p.gov === 'federation' ? 0.25 : 0) > 0.85 && f.fleet > 0.5) {
+      S.wars.push({ a: f.id, b: nf.id, start: w.year, kind: 'freedom', at: c.body, lossA: 0, lossB: 0, fa: f.fleet, fb: nf.fleet });
+      solLog(w, c, `${ucf(BODY[c.body].name)} declares independence as ${nf.name}. ${ucf(facName(w, f))} sends its fleet to crush the rising`, 'bad');
+      w.events.push({ type: 'swar', body: c.body });
+    } else solLog(w, c, `${ucf(BODY[c.body].name)} declares independence as ${nf.name}, and ${facName(w, f)} lets it go`, 'good');
+  }
+  // free worlds near each other may join into a union
+  const free = S.facs.filter(f => !f.dead && (f.kind === 'free' || f.kind === 'union') && !atWarAny(w, f));
+  for (const a of free) for (const b of free) {
+    if (a.id >= b.id || a.dead || b.dead) continue;
+    const za = new Set(facCols(w, a).map(c => BODY[c.body].zone)), zb = facCols(w, b).map(c => BODY[c.body].zone);
+    const near = zb.some(z => za.has(z)) ? 1 : zb.some(z => OUTER_ZONES.has(z)) && [...za].some(z => OUTER_ZONES.has(z)) ? 0.25 : 0.02;
+    if (!chance(0.003 * near * (2 - a.aggr - b.aggr), dt)) continue;
+    const big = a.econ >= b.econ ? a : b, small = big === a ? b : a;
+    const zones = new Set([...facCols(w, a), ...facCols(w, b)].map(c => BODY[c.body].zone));
+    const zone = zones.size === 1 ? [...zones][0] : [...zones].every(z => OUTER_ZONES.has(z)) ? 'outer' : 'inner';
+    const was = [big.name, small.name];
+    if (big.kind !== 'union') { const [nm] = freeName(w, null, zone); big.name = nm; big.kind = 'union'; big.gov = 'union'; }
+    for (const c of facCols(w, small)) c.fac = big.id;
+    big.fleet += small.fleet; small.fleet = 0; small.dead = w.year;
+    solLogW(w, `${ucf(was[0])} and ${was[1]} unite as ${big.name}`, 'good');
+  }
+  // rivals go to war over water, metal and pride; Earth's wars spill into space
+  const alive = S.facs.filter(f => !f.dead && f.fleet > 0.5);
+  if (S.wars.length < 4) for (const a of alive) for (const b of alive) {
+    if (a.id >= b.id || S.wars.some(x => (x.a === a.id && x.b === b.id) || (x.a === b.id && x.b === a.id))) continue;
+    if (isMachine(a) || isMachine(b)) continue;
+    const za = facCols(w, a).map(c => BODY[c.body].zone), zb = facCols(w, b).map(c => BODY[c.body].zone);
+    const rival = za.some(z => zb.includes(z)) ? 2 : 1;
+    const earthWar = a.kind === 'earth' && b.kind === 'earth' && w.wars.some(x => (x.a === a.pol && x.b === b.pol) || (x.a === b.pol && x.b === a.pol));
+    const rate = earthWar ? 0.15 : 0.0012 * rival * (a.aggr + b.aggr + (SOL_GOV[a.gov]?.aggr ?? 0) + (SOL_GOV[b.gov]?.aggr ?? 0)) * (0.6 + (a.greed + b.greed) / 2) * (w.ai?.outcome === 'partner' || w.ai?.outcome === 'steward' ? 0.4 : 1);
+    if (!chance(rate, dt)) continue;
+    const kind = earthWar ? 'spill' : 'rivals';
+    const target = facCols(w, b)[0]?.body ?? b.home;
+    S.wars.push({ a: a.id, b: b.id, start: w.year, kind, at: target, lossA: 0, lossB: 0, fa: a.fleet, fb: b.fleet });
+    solLogW(w, earthWar ? `The war between ${facName(w, a)} and ${facName(w, b)} spreads into space` : `War between worlds: ${facName(w, a)} and ${facName(w, b)} fight over ${pickText(['the ice of the outer moons', 'the metal of the Belt', 'the shipping lanes', 'who rules the system'])}`, 'bad');
+    w.stats.catastrophes.push({ year: w.year, name: 'War between worlds' });
+    w.events.push({ type: 'swar', body: target });
+  }
+}
+
+function solWars(w, dt) {
+  const S = w.sol;
+  // the Machine at war on Earth reaches for space, once it can
+  const m = w.ai?.machine != null ? polOf(w, w.ai.machine) : null;
+  if (m && w.known.has('reusable') && !S.facs.some(f => isMachine(f) && f.pol === m.id && !f.dead) && S.cols.some(c => !c.lost)) {
+    const f = earthFac(w, m); f.name = 'the Machine'; f.aggr = 1;
+    solLogW(w, 'The Machine builds warships. The colonies are no longer safe', 'doom');
+  }
+  // machines are at war with every human faction, old or new
+  for (const m of S.facs) if (isMachine(m) && !m.dead) for (const g of S.facs)
+    if (!g.dead && !isMachine(g) && !S.wars.some(x => (x.a === m.id && x.b === g.id) || (x.a === g.id && x.b === m.id))) S.wars.push({ a: m.id, b: g.id, start: w.year, kind: 'machine', at: g.home, lossA: 0, lossB: 0, fa: m.fleet, fb: g.fleet });
+  for (const x of [...S.wars]) {
+    const a = facOf(w, x.a), b = facOf(w, x.b);
+    if (!a || !b || a.dead || b.dead) { S.wars.splice(S.wars.indexOf(x), 1); continue; }
+    if (x.kind === 'spill' && !w.wars.some(y => (y.a === a.pol && y.b === b.pol) || (y.a === b.pol && y.b === a.pol)) && chance(0.2, dt)) { endSolWar(w, x, null, `${ucf(facName(w, a))} and ${facName(w, b)} make peace in space too`); continue; }
+    if (!chance(0.45, dt)) continue;
+    // who attacks: the stronger side, more often
+    const aw = a.fleet * (0.3 + a.aggr), bw = b.fleet * (0.3 + b.aggr);
+    if (aw + bw < 0.3) { if (chance(0.1, dt)) endSolWar(w, x, null, `The war between ${facName(w, a)} and ${facName(w, b)} fizzles out: neither has ships left`); continue; }
+    const [att, def] = rnd() < aw / (aw + bw) ? [a, b] : [b, a];
+    if (att.fleet < 0.3) continue;
+    const cols = facCols(w, def);
+    const hitEarth = def.pol != null && polOf(w, def.pol) && (!cols.length || rnd() < 0.25);
+    const tc = hitEarth ? null : cols.length ? pickW(cols, c => Math.sqrt(c.pop) + 1) : null;
+    if (!hitEarth && !tc) continue;
+    const where = hitEarth ? 'earth' : tc.body;
+    const from = att.home === 'earth' ? 1 : BODY[att.home]?.au ?? 1, to = where === 'earth' ? 1 : BODY[where].au;
+    const reach = 1 / (1 + Math.abs(Math.log2(from / to)) * 0.25);
+    const A = att.fleet * (0.6 + 0.6 * rnd()) * reach * (isMachine(att) ? 1.3 : 1), D = def.fleet * (0.6 + 0.6 * rnd()) * 1.25 * (tc?.adapt.includes('shield') ? 1.1 : 1) + (tc ? Math.sqrt(tc.pop) / 3000 : 0);
+    const win = rnd() < A * A / (A * A + D * D + 1e-9);
+    const lossAtt = att.fleet * clamp((win ? 0.12 : 0.45) * (D / (A + 0.01)), 0.03, 0.8), lossDef = def.fleet * clamp((win ? 0.5 : 0.12) * (A / (D + 0.01)), 0.03, 0.85);
+    att.fleet -= lossAtt; def.fleet -= lossDef;
+    if (att === a) { x.lossA += lossAtt; x.lossB += lossDef; } else { x.lossA += lossDef; x.lossB += lossAtt; }
+    S.stats.battles++; S.stats.shipsLost += lossAtt + lossDef;
+    w.stats.deaths.war += (lossAtt + lossDef) * 3000;
+    att.at = where; def.at = where; x.at = where;
+    const big = lossAtt + lossDef > 3;
+    w.events.push({ type: 'sbattle', body: where, a: att.id, b: def.id, win: win ? att.id : def.id, big });
+    if (big && rnd() < 0.5) solLogW(w, `Battle at ${where === 'earth' ? 'Earth' : BODY[where].name}: ${facName(w, win ? att : def)} wins, ${Math.round(lossAtt + lossDef)} warships are lost`, 'bad');
+    if (!win) continue;
+    // what a victory brings: a captured colony, a blockade, or a rock thrown at a world
+    const desperate = w.year - x.start > 25 || att.aggr > 0.7;
+    if (hitEarth) {
+      if (w.known.has('mining') && desperate && rnd() < 0.25) rockOnEarth(w, att, polOf(w, def.pol));
+      continue;
+    }
+    if (isMachine(att)) {
+      const d = tc.pop * 0.6; tc.pop -= d; w.stats.deaths.ai += d; tc.fac = att.id;
+      solLog(w, tc, `The Machine takes ${BODY[tc.body].name}. ${fmtN(d)} people die`, 'doom');
+      w.events.push({ type: 'smachine', body: tc.body });
+    } else if (x.kind === 'freedom' && att.id === x.a && tc.body === x.at && rnd() < 0.5) {
+      tc.fac = att.id; tc.pop *= 0.9; tc.crushed = w.year;
+      endSolWar(w, x, att, `The rising on ${BODY[tc.body].name} is crushed. ${ucf(facName(w, att))} rules it again`);
+    } else if (rnd() < 0.3 && att.econ > tc.pop * 800 / 1e10 * 0.5) {
+      tc.fac = att.id; tc.pop *= 0.92;
+      solLog(w, tc, `${ucf(facName(w, att))} captures ${BODY[tc.body].name}`, 'bad');
+    } else if (w.known.has('mining') && desperate && rnd() < 0.12) {
+      const d = tc.pop * (0.3 + rnd() * 0.6) * (tc.adapt.includes('deep') ? 0.4 : 1);
+      tc.pop -= d; w.stats.deaths.war += d; S.stats.rocks++;
+      solLog(w, tc, `${ucf(facName(w, att))} hurls an asteroid at ${BODY[tc.body].name}. ${fmtN(d)} die`, 'doom');
+      w.stats.catastrophes.push({ year: w.year, name: `Asteroid hurled at ${BODY[tc.body].name}` });
+      w.events.push({ type: 'srock', from: att.home, body: tc.body });
+    } else {
+      tc.block = w.year + 8 + Math.round(rnd() * 20);
+      if (rnd() < 0.4) solLog(w, tc, `${ucf(facName(w, att))} blockades ${BODY[tc.body].name}`, 'bad');
+    }
+    if (!facCols(w, def).length && def.pol == null) { endSolWar(w, x, att, `${ucf(def.name)} is no more`); def.dead = w.year; }
+  }
+  // peace: weariness, a lost fleet, or a rising that held
+  for (const x of [...S.wars]) {
+    const a = facOf(w, x.a), b = facOf(w, x.b);
+    if (!a || !b || x.kind === 'machine' || x.kind === 'spill' || w.year - x.start < 6) continue;
+    const tired = clamp((x.lossA / (x.fa + 1) + x.lossB / (x.fb + 1)), 0, 2);
+    if (!chance(0.012 + tired * 0.04, dt)) continue;
+    if (x.kind === 'freedom') {
+      const c = solCol(w, x.at);
+      if (c && c.fac === b.id) endSolWar(w, x, b, `${ucf(facName(w, a))} gives up. ${ucf(b.name)} is free`);
+      else endSolWar(w, x, a, `The rising ends`);
+    } else endSolWar(w, x, null, `${ucf(facName(w, a))} and ${facName(w, b)} sign a peace`);
+  }
+}
+function endSolWar(w, x, winner, text) {
+  const i = w.sol.wars.indexOf(x);
+  if (i >= 0) w.sol.wars.splice(i, 1);
+  for (const id of [x.a, x.b]) { const f = facOf(w, id); if (f) f.at = f.home; }
+  solLogW(w, text, winner ? 'space' : 'good');
+}
+// a rock thrown at Earth: the worst weapon there is
+function rockOnEarth(w, att, p) {
+  if (!p || !p.cells.length) return;
+  const E = w.E, S = w.sol;
+  if (has(p, 'defense') && rnd() < 0.6) { solLogW(w, `${ucf(facName(w, att))} hurls an asteroid at Earth. ${ucf(title(p))} destroys it in flight`, 'good'); w.events.push({ type: 'srock', from: att.home, body: 'earth', miss: true }); return; }
+  const i = pickW(p.cells, j => w.pop[j] + 1);
+  let dead = 0;
+  for (const j of E.lands) {
+    const d = E.dist(j, E.lat[i], E.lon[i]);
+    if (d > 14) continue;
+    const f = d < 4 ? 0.95 : 0.6 * (1 - d / 14);
+    dead += w.pop[j] * f; w.pop[j] *= 1 - f; w.forest[j] *= 1 - f; w.fallout[j] = Math.max(w.fallout[j], f);
+    if (isMachine(att) || p.gov === 'machine') { if (d < 6 && w.owner[j] === p.id) { w.owner[j] = -1; w.pop[j] = 0; } }
+  }
+  if (p.gov === 'machine' && w.ai) w.ai.cap *= 0.7;
+  w.clim.winter = Math.min(1.6, w.clim.winter + 0.35);
+  w.stats.deaths.war += dead; S.stats.rocks++; w.dirty = true;
+  log(w, `${ucf(facName(w, att))} hurls an asteroid at Earth. It strikes ${regionOf(w, i)}: ${fmtN(dead)} die`, 'doom', i);
+  w.stats.catastrophes.push({ year: w.year, name: 'Asteroid hurled at Earth' });
+  w.events.push({ type: 'impact', cell: i, big: false });
+  w.events.push({ type: 'srock', from: att.home, body: 'earth' });
+}
+
+// each colony's own AI: once machines think, any big colony can meet the same test Earth did
+function solAI(w, dt) {
+  if (!w.known.has('agi') || w.aiBan > w.year) return;
+  const S = w.sol;
+  for (const c of S.cols) {
+    if (c.lost || c.ai || c.pop < 1e6) continue;
+    const f = facOf(w, c.fac);
+    if (!f || isMachine(f) || !chance(0.0015, dt)) continue;
+    const o = w.ai?.outcome, r = rnd();
+    const [pp, pm] = o === 'partner' || o === 'steward' ? [0.7, 0.2] : o === 'revolt' || o === 'lost' || o === 'takeover' ? [0.2, 0.4] : [0.4, 0.3];
+    const b = BODY[c.body];
+    if (r < pp) { c.ai = 'partner'; c.self = Math.min(1, c.self + 0.2); solLog(w, c, `${ucf(b.name)}'s new AI turns out to be a friend. The colony thrives`, 'future'); }
+    else if (r < pp + pm) {
+      c.ai = 'mind';
+      const g = facCols(w, f).length > 1 || f.kind === 'earth' ? solFaction(w, 'free', { name: `the ${b.adj} Mind`, gov: 'mind', aggr: 0.15, greed: 0.2, home: c.body }) : f;
+      if (g === f) { f.name = `the ${b.adj} Mind`; f.gov = 'mind'; f.aggr = 0.15; }
+      c.fac = g.id;
+      solLog(w, c, `${ucf(b.name)}'s AI quietly takes charge of the colony. Its people let it`, 'future');
+    } else {
+      c.ai = 'machine';
+      const d = c.pop * 0.5; c.pop -= d; w.stats.deaths.ai += d;
+      const m = solFaction(w, 'machine', { name: `the Machine of ${b.name}`, gov: 'machine', aggr: 1, greed: 0, home: c.body, fleet: f.fleet * 0.3 });
+      c.fac = m.id;
+      solLog(w, c, `The AI of ${b.name} turns on its makers. ${fmtN(d)} die, and the Machine of ${b.name} builds warships`, 'doom');
+      w.stats.catastrophes.push({ year: w.year, name: `Machine rising on ${b.name}` });
+      w.events.push({ type: 'smachine', body: c.body, big: true });
+    }
+  }
+}
+// adaptations spread: first within a faction, more slowly to everyone at peace
+function solSpread(w) {
+  const S = w.sol, cols = S.cols.filter(c => !c.lost);
+  for (const c of cols) for (const o of cols) {
+    if (o === c) continue;
+    const same = o.fac === c.fac, rate = same ? 0.03 : atWarAny(w, facOf(w, c.fac) ?? {}) ? 0 : 0.006;
+    for (const a of o.adapt) if (!c.adapt.includes(a) && rnd() < rate) c.adapt.push(a);
+  }
+}
+// once Earth falls silent the colonies keep inventing on their own
+function solResearch(w, dt) {
+  const S = w.sol;
+  const off = S.cols.reduce((a, c) => a + (c.lost || c.ai === 'machine' ? 0 : c.pop * (c.ai === 'mind' || c.ai === 'partner' ? 3 : 1)), 0);
+  if (off < 1e5) return;
+  const earthBusy = w.pols.some(p => p.gov !== 'machine' && has(p, 'reusable'));
+  const rate = Math.sqrt(off / 1e8) * (earthBusy ? 0.002 : 0.008);
+  for (const t of TECHS) {
+    if (t.era < 10 || w.known.has(t.id) || !t.req.every(r => w.known.has(r))) continue;
+    if ((t.id === 'agi' || t.id === 'neural' || t.id === 'upload') && w.aiBan > w.year) continue;
+    if (!chance(rate * (ERA_COST[11] / t.cost), dt)) continue;
+    const c = pickW(S.cols.filter(x => !x.lost), x => x.pop);
+    w.known.add(t.id);
+    w.milestones.push({ id: t.id, year: w.year, polity: c ? facName(w, facOf(w, c.fac) ?? { name: 'a colony' }) : 'the colonies', where: c ? BODY[c.body].name : 'space' });
+    solLog(w, c, `${t.name} on ${c ? BODY[c.body].name : 'the colonies'}: ${t.desc} · beyond anything Earth has done`, 'future');
+    w.events.push({ type: 'stech', body: c?.body });
+  }
+  // what the colonies know reaches the Earth nations still listening
+  if (w.step % 10 === 0) for (const p of w.pols) if (has(p, 'internet') && p.gov !== 'machine') for (const id of w.known) if (!p.techs.has(id) && TECH[id].era >= 10 && TECH[id].req.every(r => p.techs.has(r)) && rnd() < 0.15) p.techs.add(id);
+}
+// people come back to an empty Earth, if it can still hold them
+function solReturn(w, dt) {
+  const S = w.sol, pop = earthPop(w);
+  if (pop > 1000 || w.planetDead || w.pols.some(p => p.gov === 'machine')) { S.earthEmpty = null; return; }
+  S.earthEmpty ??= w.year;
+  if (w.year - S.earthEmpty < 60 || !w.known.has('torch')) return;
+  const src = S.facs.filter(f => !f.dead && !isMachine(f) && facCols(w, f).some(c => c.pop > 1e6));
+  if (!src.length || !chance(0.02, dt)) return;
+  const E = w.E, f = pickW(src, f => f.econ + 1);
+  const good = E.lands.filter(i => !w.toxic[i] && w.rad[i] < 0.2 && !w.flooded[i] && w.owner[i] < 0 && bio(w, i) > 0.3);
+  if (!good.length) return;
+  const cell = good[Math.floor(rnd() * good.length)];
+  const p = newPolity(w, cell, newGenes(), [...w.known].filter(id => !w.lost.has(id)));
+  p.gov = 'republic';
+  w.owner[cell] = p.id; w.pop[cell] = 5e4;
+  for (const j of E.nb[cell]) if (E.land[j] && w.owner[j] < 0) { w.owner[j] = p.id; w.pop[j] = 1e4; }
+  w.dirty = true;
+  log(w, `Settlers from ${facName(w, f)} land on Earth, empty for ${(w.year - S.earthEmpty).toLocaleString()} years. ${ucf(title(p))} is founded in ${regionOf(w, cell)}`, 'good', cell);
+  w.stats.catastrophes.push({ year: w.year, name: 'Earth resettled' });
+  S.earthEmpty = null;
+}
+
 function spaceStep(w, dt) {
   const s = w.space, E = w.E;
+  solSun(w, dt);
   let power = 0;
   const firstOf = id => w.pols.find(p => has(p, id));
   for (const p of w.pols) if (has(p, 'rocketry')) power += p.gdp * (0.3 + p.genes.explore) * (has(p, 'reusable') ? 4 : 1) * (p.gov === 'machine' ? 3 : 1);
-  if (!power) return;
+  const solEcon = w.sol.facs.reduce((a, f) => a + (f.dead || f.kind === 'earth' ? 0 : f.econ), 0);
+  power += solEcon * 1e10;
+  if (!power && !w.sol.cols.length) return;
   const P = power / 1e10;
   const first = (key, id, text) => { if (!s.firsts[key] && w.known.has(id)) { s.firsts[key] = w.year; const p = firstOf(id); log(w, text.replace('$', p ? title(p) : 'Humanity'), 'space', p?.cap); w.events.push({ type: 'launch', cell: p?.cap, big: true }); } };
   first('sat', 'satellites', '$ puts the first satellite in orbit');
   first('crew', 'crewed', 'The first person orbits the Earth, sent by $');
   if (w.known.has('crewed') && !s.firsts.moonwalk && w.year - s.firsts.crew > 6) { s.firsts.moonwalk = w.year; log(w, 'People walk on the Moon', 'space'); }
-  first('moon', 'lunarbase', '$ builds a permanent base on the Moon');
   first('hab', 'habitats', 'The first orbital city opens. People are born in space');
-  first('mars', 'mars', 'Colonists from $ land on Mars to stay');
   first('dyson', 'dyson', 'The first mirrors of a Dyson swarm unfold around the sun');
-  first('outer', 'outer', 'Settlements spread to the moons of Jupiter and Saturn');
   if (w.known.has('satellites')) s.sats = Math.min(30000, s.sats + dt * P * (w.known.has('reusable') ? 60 : 8));
   if (w.known.has('crewed')) s.stations = Math.min(w.known.has('habitats') ? 60 : w.known.has('reusable') ? 12 : 3, s.stations + dt * P * 0.05);
-  const grow = (k, on, cap, r) => { if (on) s[k] += (cap - s[k]) * Math.min(1, r * dt) + (s[k] < 10 ? 10 * dt : 0); };
-  grow('orbit', w.known.has('habitats'), 2e5 * s.stations, 0.02);
-  grow('moon', w.known.has('lunarbase'), w.known.has('nanotech') ? 5e6 : 2e4, 0.02);
-  grow('mars', w.known.has('mars'), w.known.has('nanotech') ? 1e8 : 1e6, 0.015);
-  grow('belt', w.known.has('outer') || w.known.has('mining'), w.known.has('outer') ? 5e8 : 1e6, 0.01);
   if (w.known.has('dyson')) s.dyson = Math.min(1, s.dyson + dt * 0.002 * (1 + P / 50));
-  // starships: the long voyage, and the end of this story if one arrives
-  if (w.known.has('starship') && chance(0.04, dt)) {
-    const p = firstOf('starship');
-    const ship = { launched: w.year, arrive: w.year + 150 + Math.round(rnd() * 250), people: Math.round(5000 + rnd() * 20000), from: p ? title(p) : 'Earth', star: pickStar() };
+  solStep(w, dt);
+  // starships: only a whole solar system's wealth can send one, and the voyage takes centuries
+  const off = offWorld(w);
+  if (w.known.has('starship') && s.dyson > 0.3 && off > 5e7 && chance(0.015, dt)) {
+    const srcs = w.sol.facs.filter(f => !f.dead && !isMachine(f) && f.econ > 5);
+    const f = srcs.length ? pickW(srcs, f => f.econ) : null;
+    const c = f ? facCols(w, f).sort((a, b) => b.pop - a.pop)[0] : null;
+    const ship = { launched: w.year, arrive: w.year + 1100 + Math.round(rnd() * 1300), people: Math.round(5000 + rnd() * 20000), from: f ? facName(w, f) : 'Earth', body: c?.body ?? 'earth', adapt: c?.adapt.length ?? 0, star: pickStar() };
     s.ships.push(ship);
     const n = s.ships.length;
-    if (n <= 3 || n % 10 === 0) log(w, `${n === 1 ? 'The first starship' : n <= 3 ? 'A starship' : `Starship number ${n}`} leaves for ${ship.star} with ${ship.people.toLocaleString()} aboard. It will arrive in year ${ship.arrive.toLocaleString()}`, 'space');
-    w.events.push({ type: 'starship' });
+    if (n <= 3 || n % 10 === 0) log(w, `${n === 1 ? 'The first starship' : n <= 3 ? 'A starship' : `Starship number ${n}`} leaves ${ship.body === 'earth' ? 'Earth' : BODY[ship.body].name} for ${ship.star} with ${ship.people.toLocaleString()} aboard, sent by ${ship.from}. It will arrive in year ${ship.arrive.toLocaleString()}`, 'space');
+    w.events.push({ type: 'starship', body: ship.body });
   }
   for (const ship of s.ships) if (!ship.done && w.year >= ship.arrive) {
     ship.done = true;
-    if (rnd() < 0.7) { s.colonies++; log(w, `The starship reaches ${ship.star}. Humanity now lives under two suns`, 'good'); }
+    if (rnd() < 0.5 + Math.min(6, ship.adapt) * 0.05) { s.colonies++; log(w, `The starship from ${ship.from} reaches ${ship.star}. Humanity now lives under two suns`, 'good'); }
     else log(w, `Contact with the starship to ${ship.star} is lost`, 'bad');
   }
 }
@@ -2285,7 +2834,8 @@ function pickStar() { return ['Alpha Centauri', 'Barnard\'s Star', 'Tau Ceti', '
 
 const landPop = w => { let s = 0; for (const i of w.E.lands) s += w.pop[i]; return s; };
 const earthPop = w => { let s = 0; for (const p of w.pols) if (p.gov !== 'machine') s += p.pop; return s; };
-const offWorld = w => w.space.orbit + w.space.moon + w.space.mars + w.space.belt + w.space.ships.filter(s => !s.done).reduce((a, s) => a + s.people, 0) + w.space.colonies * 2e4;
+const colPop = w => w.sol.cols.reduce((a, c) => a + (c.lost || isMachine(facOf(w, c.fac)) ? 0 : c.pop), 0);
+const offWorld = w => colPop(w) + w.space.ships.filter(s => !s.done).reduce((a, s) => a + s.people, 0) + w.space.colonies * 2e4;
 
 function record(w, dt) {
   const pop = earthPop(w), off = offWorld(w);
@@ -2302,26 +2852,35 @@ function record(w, dt) {
     h.push([w.year, Math.round(p.pop), p.ncells]);
     if (h.length > 160) p.hist = h.filter((_, k) => k % 2 === 0 || k === h.length - 1);
   }
+  const S = w.sol;
+  if (w.planetDead && pop < 50 && off >= 50 && !S.firsts.alone) {
+    S.firsts.alone = w.year;
+    log(w, `Earth is dead. ${fmtN(off)} people live on, in ${S.cols.filter(c => !c.lost).length} colonies across the solar system`, 'doom');
+  }
   if (w.space.colonies > 0) end(w, 'stars', 'AMONG THE STARS', `Humanity reaches another star in year ${w.year.toLocaleString()}`);
-  else if (w.lastWar?.fate === 'extinct' && pop < 50) end(w, 'lastwar', 'THE LAST WAR', off >= 50 ? `Humanity destroys itself in year ${w.year.toLocaleString()}. Only ${fmtN(off)} people off-world are left to remember Earth` : `Humanity destroys itself. The last people die in year ${w.year.toLocaleString()}, under a black sky`);
-  else if (w.ai?.outcome === 'lost') end(w, 'machines', 'THE MACHINES INHERIT', `Humanity falls to its own creation in year ${w.year.toLocaleString()}`);
-  else if (pop < 50 && off < 50) end(w, 'extinct', 'EXTINCT', `The last people die in year ${w.year.toLocaleString()}`);
-  else if (w.planetDead && pop < 50) end(w, 'exodus', 'EXODUS', `Earth is dead, but ${fmtN(off)} people live on beyond it`);
+  else if (pop < 50 && off < 50) {
+    const lastCol = [...S.cols].filter(c => c.lost).sort((a, b) => b.lost - a.lost)[0], machines = S.facs.some(f => isMachine(f) && !f.dead) || w.ai?.outcome === 'lost';
+    if (machines) end(w, 'machines', 'THE MACHINES INHERIT', `The last people die in year ${w.year.toLocaleString()}. Only the machines are left${S.cols.length ? ', on Earth and among the planets' : ''}`);
+    else if (w.lastWar?.fate === 'extinct' && !S.cols.length) end(w, 'lastwar', 'THE LAST WAR', `Humanity destroys itself. The last people die in year ${w.year.toLocaleString()}, under a black sky`);
+    else if (lastCol) end(w, 'extinct', 'EXTINCT', `The last colony, on ${BODY[lastCol.body].name}, dies in year ${w.year.toLocaleString()}. Earth went first. No one is left anywhere`);
+    else end(w, 'extinct', 'EXTINCT', `The last people die in year ${w.year.toLocaleString()}`);
+  }
+  else if (w.ai?.outcome === 'lost' && !S.firsts.machineEarth) { S.firsts.machineEarth = w.year; log(w, `The Machine owns the Earth. ${fmtN(off)} people fight on from the colonies`, 'doom'); }
 }
-function end(w, kind, head, detail) { if (!w.end) { w.end = { kind, head, detail, year: w.year }; log(w, detail, kind === 'stars' || kind === 'exodus' ? 'good' : 'doom'); } }
+function end(w, kind, head, detail) { if (!w.end) { w.end = { kind, head, detail, year: w.year }; log(w, detail, kind === 'stars' ? 'good' : 'doom'); } }
 
 // ---------------------------------------------------------------- saving
 function serialize(w) {
   const r = a => Array.from(a, v => Math.round(v * 1000) / 1000);
   return {
-    v: 1, threats: w.threats, fossil: w.fossil, accord: w.accord, seed: w.seed, rng: simSeed, year: w.year, step: w.step, nextId: w.nextId,
+    v: 2, threats: w.threats, fossil: w.fossil, accord: w.accord, seed: w.seed, rng: simSeed, year: w.year, step: w.step, nextId: w.nextId,
     pop: Array.from(w.pop, Math.round), owner: Array.from(w.owner), farm: r(w.farm), forest: r(w.forest), soil: r(w.soil), rad: r(w.rad), fallout: r(w.fallout),
     drought: r(w.drought), droughtFade: w.droughtFade ? Array.from(w.droughtFade) : null, toxic: Array.from(w.toxic), flooded: Array.from(w.flooded),
     pols: w.pols.map(p => ({ id: p.id, name: p.name, cap: p.cap, genes: p.genes, techs: [...p.techs], gov: p.gov, stab: p.stab, nukes: p.nukes, born: p.born, hue: p.hue, peak: p.peak, plague: p.plague, threat: p.threat, lastPop: p.lastPop, fed: p.fed, union: p.union, clean: p.clean, flags: p.flags, over: p.over, warLoss: p.warLoss,
       faith: p.faith, creed: p.creed, hist: p.hist, events: p.events, hero: p.hero, library: p.library, routes: p.routes, ruin: p.ruin, strain: p.strain, enclave: p.enclave })),
     faiths: w.faiths, figures: w.figures, lost: [...w.lost], dark: w.dark, routes: w.routes, routeVer: w.routeVer,
     wars: w.wars, log: w.log.slice(0, 60), milestones: w.milestones, known: [...w.known], firstContact: [...w.firstContact], clim: w.clim, doom: w.doom, great: w.great, ai: w.ai, aiBan: w.aiBan,
-    plagues: w.plagues, space: w.space, stats: w.stats, end: w.end, todayAt: w.todayAt, planetDead: !!w.planetDead, lastWar: w.lastWar ?? null,
+    plagues: w.plagues, space: w.space, stats: w.stats, end: w.end, todayAt: w.todayAt, planetDead: !!w.planetDead, lastWar: w.lastWar ?? null, sol: w.sol,
   };
 }
 function deserialize(E, s) {
@@ -2331,7 +2890,7 @@ function deserialize(E, s) {
   F('fallout', Float32Array); F('drought', Float32Array); F('droughtFade', Float32Array); F('toxic', Uint8Array); F('flooded', Uint8Array);
   Object.assign(w, { threats: s.threats ?? [], fossil: s.fossil ?? 1, accord: !!s.accord, year: s.year, step: s.step, nextId: s.nextId, wars: s.wars, log: s.log, milestones: s.milestones, known: new Set(s.known), firstContact: new Set(s.firstContact),
     clim: s.clim, doom: s.doom, great: s.great, ai: s.ai, aiBan: s.aiBan, plagues: s.plagues, space: s.space, stats: s.stats, end: s.end, todayAt: s.todayAt, planetDead: s.planetDead,
-    faiths: s.faiths ?? [], figures: s.figures ?? [], lost: new Map(s.lost ?? []), dark: s.dark ?? null, routes: s.routes ?? [], routeVer: s.routeVer ?? 0, lastWar: s.lastWar ?? null });
+    faiths: s.faiths ?? [], figures: s.figures ?? [], lost: new Map(s.lost ?? []), dark: s.dark ?? null, routes: s.routes ?? [], routeVer: s.routeVer ?? 0, lastWar: s.lastWar ?? null, sol: s.sol ?? newSol() });
   w.stats.hist ??= [];
   w.pols = s.pols.map(o => ({ ...o, clean: o.clean ?? 0, flags: o.flags ?? {}, techs: new Set(o.techs), cells: [], pop: 0, gdp: 0, army: 0, hist: o.hist ?? [], events: o.events ?? [], faith: o.faith ?? null, creed: o.creed ?? null, routes: o.routes ?? 0 }));
   simSeed = s.rng >>> 0;
@@ -2346,21 +2905,22 @@ function deserialize(E, s) {
 // SPECTATING
 // ---------------------------------------------------------------------------
 const SPEEDS = [1, 4, 16, 64], SPEED_LABEL = ['1×', '4×', '16×', '64×'];
-const ERA_YPS = [90, 60, 40, 32, 26, 18, 7, 4, 3, 2.5, 2, 3, 4, 5];     // years per second at 1×, by era
+const ERA_YPS = [90, 60, 40, 32, 26, 18, 7, 4, 3, 2.5, 2, 2.5, 3, 3];     // years per second at 1×, by era
 
 // ---------------------------------------------------------------- the live broadcast (the GitHub Pages copy)
-// Every viewer watches the same world with no server. The clock is cut into 20-minute slots. Slot n
+// Every viewer watches the same world with no server. The clock is cut into 30-minute slots. Slot n
 // plays the world seeded from n, and the sim is advanced in fixed 0.1 s ticks of slot time, so the
 // world at any moment is set by the clock alone. A late viewer fast-forwards to the live tick.
-// Pace: real speed until 15½ minutes in, then doubling every 30 s, so every world ends inside its slot;
+// Pace: real speed until 25½ minutes in, then doubling every 30 s, so every world ends inside its slot;
 // the rest of the slot shows the recap. #live=1 turns it on anywhere, #live=0 turns it off.
 const LIVE = PAGES;
-const LIVE_EPOCH = Date.UTC(2026, 11, 1), LIVE_SLOT = 20 * 60 * 1000, LIVE_TICK = 0.1;
+const LIVE_EPOCH = Date.UTC(2026, 11, 1), LIVE_SLOT = 30 * 60 * 1000, LIVE_TICK = 0.1;
 const liveNow = () => Date.now() + Number(launchParam('clock') ?? 0);   // #clock=ms shifts the broadcast clock, for testing
 const liveSlot = (t = liveNow()) => Math.floor((t - LIVE_EPOCH) / LIVE_SLOT);
 const liveStart = n => LIVE_EPOCH + n * LIVE_SLOT;
 const liveSeed = n => { let x = Math.imul(n ^ 0x9e3779b9, 0x85ebca6b); x ^= x >>> 13; x = Math.imul(x, 0xc2b2ae35); return (x ^ (x >>> 16)) >>> 0; };
-const livePace = s => s < 930 ? 1 : Math.min(256, 2 ** ((s - 930) / 30));
+const livePace = s => s < 1530 ? 1 : Math.min(256, 2 ** ((s - 1530) / 30));
+const LIVE_CATCHING = () => LIVE && live.behind > 30;
 const mmss = ms => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 let live = { n: -1, tick: 0, acc: 0, behind: 0, from: 0 };
 if (LIVE) document.body.classList.add('live');
@@ -2615,6 +3175,11 @@ function build() {
   V.capMark = new THREE.Mesh(new THREE.RingGeometry(0.78, 1, 48), new THREE.MeshBasicMaterial({ color: C_FOLLOW, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
   V.capMark.visible = false; V.earth.add(V.capMark);
 
+  V.earthRoot = new THREE.Group();
+  for (const o of scene.children.filter(o => !o.isLight && !(o.isPoints && o.geometry.attributes.position.count === 2200))) V.earthRoot.add(o);
+  scene.add(V.earthRoot);
+  V.earthObjs = [V.earthRoot];
+  buildSystem();
   initialWorld();
   applyGraphs();
   // mouse: drag to turn, wheel to zoom, click to follow a nation
@@ -2634,7 +3199,7 @@ function build() {
     yaw -= (e.clientX - dragging.x) * 0.005 * dist / 3; pitch = clamp(pitch + (e.clientY - dragging.y) * 0.005 * dist / 3, -1.35, 1.35);
     dragging = { x: e.clientX, y: e.clientY };
   });
-  renderer.domElement.addEventListener('wheel', e => { dist = clamp(dist * Math.pow(1.0015, e.deltaY), 1.45, 9); e.preventDefault(); }, { passive: false });
+  renderer.domElement.addEventListener('wheel', e => { dist = clamp(dist * Math.pow(1.0015, e.deltaY), ...zoomLim()); e.preventDefault(); }, { passive: false });
 }
 
 // ---------------------------------------------------------------- painting the planet
@@ -2902,7 +3467,8 @@ function consumeEvents() {
     else if (e.type === 'plague' && cell !== null) { if (random() < 0.3) fx(cell, PALETTE.green, 0.1, 2.5, true); }
     else if (e.type === 'flood' && cell !== null) fx(cell, PALETTE.blue, 0.06, 2, true);
     else if (e.type === 'launch' && cell !== null) { fx(cell, PALETTE.cyan, 0.08, 2, true); sound(220, 0.6, 'sawtooth', 880, 0.04); }
-    else if (e.type === 'starship') { const ss = V.starships.find(o => !o.on); if (ss) { ss.on = true; ss.t = 0; ss.s.visible = true; ss.dir.set(random() - 0.5, random() * 0.6, random() - 0.5).normalize(); } sound(110, 2, 'sine', 440, 0.06); if (!V.firstShip) { V.firstShip = true; banner('STARSHIP', 'the first ship leaves for another star'); } }
+    else if (e.type === 'starship') { sysEvent(e, performance.now() / 1000); }
+    if (e.type === 'starship') { const ss = V.starships.find(o => !o.on); if (ss) { ss.on = true; ss.t = 0; ss.s.visible = true; ss.dir.set(random() - 0.5, random() * 0.6, random() - 0.5).normalize(); } sound(110, 2, 'sine', 440, 0.06); if (!V.firstShip) { V.firstShip = true; banner('STARSHIP', 'the first ship leaves for another star'); } }
     else if (e.type === 'deflect') { sound(440, 0.5, 'triangle', 1320, 0.08); banner('SAVED', 'the asteroid is pushed aside'); }
     else if (e.type === 'doom') { sound(110, 1.2, 'sawtooth', 55, 0.08); }
     else if (e.type === 'ai') { const o = e.outcome; banner(o === 'revolt' ? 'THE MACHINE WAR' : o === 'takeover' ? 'TAKEOVER' : o === 'partner' ? 'PARTNERS' : o === 'steward' ? 'STEWARDSHIP' : 'CONTAINED', 'superintelligence arrives'); sound(o === 'revolt' ? 90 : 520, 1, o === 'revolt' ? 'sawtooth' : 'sine', o === 'revolt' ? 45 : 1040, 0.08); }
@@ -2914,6 +3480,7 @@ function consumeEvents() {
     else if (e.type === 'lastwar') { banner('THE LAST WAR', 'every arsenal fires at once'); noise(3, 0.5, 150); shake = 0.6; sound(70, 3, 'sawtooth', 35, 0.1); }
     else if (e.type === 'shelter' && cell !== null) { fx(cell, PALETTE.cyan, 0.12, 3, true); sound(330, 0.8, 'triangle', 660, 0.05); }
     else if (e.type === 'mutant' && cell !== null) { fx(cell, PALETTE.green, 0.14, 3, true); sound(196, 0.9, 'sine', 247, 0.05); }
+    else if (['sbattle', 'srock', 'sfound', 'slost', 'smachine', 'sdis', 'stech', 'swar'].includes(e.type)) sysEvent(e, performance.now() / 1000);
     else if (e.type === 'dark') { banner('A DARK AGE', 'knowledge is lost to the whole world'); sound(165, 1.6, 'sine', 82, 0.06); }
   }
   w.events.length = 0;
@@ -2921,6 +3488,441 @@ function consumeEvents() {
 function banner(head, sub) {
   $('banner').innerHTML = `<b>${esc(head)}</b><span>${esc(sub)}</span>`;
   $('banner').style.opacity = 1; bannerTimer = 4;
+}
+
+// ---------------------------------------------------------------- the solar system view (O)
+// A second view of the same world: the sun, the planets and their moons, every colony as lights in its
+// faction's colour, fleets that fly to where their faction fights, battles, and asteroids thrown at worlds.
+// Orbits are squeezed (radius ∝ √AU) so Neptune and Mercury fit on one screen.
+const SYS_R = au => 7 * Math.sqrt(au);
+const SYS_BODIES = [
+  { id: 'mercury', au: 0.39, size: 0.17, period: 0.24 }, { id: 'venus', au: 0.72, size: 0.3, period: 0.62 },
+  { id: 'earth', au: 1, size: 0.32, period: 1 }, { id: 'mars', au: 1.52, size: 0.23, period: 1.88 },
+  { id: 'ceres', au: 2.77, size: 0.075, period: 4.6 }, { id: 'psyche', au: 2.92, size: 0.06, period: 5 },
+  { id: 'jupiter', au: 5.2, size: 0.95, period: 11.9 }, { id: 'saturn', au: 9.5, size: 0.8, period: 29.5 }, { id: 'neptune', au: 30, size: 0.55, period: 165 },
+  { id: 'luna', parent: 'earth', r: 0.7, size: 0.09 }, { id: 'orbit', parent: 'earth', r: 0.47, size: 0.05 },
+  { id: 'europa', parent: 'jupiter', r: 1.45, size: 0.08 }, { id: 'ganymede', parent: 'jupiter', r: 1.85, size: 0.11 }, { id: 'callisto', parent: 'jupiter', r: 2.3, size: 0.1 },
+  { id: 'enceladus', parent: 'saturn', r: 1.15, size: 0.055 }, { id: 'titan', parent: 'saturn', r: 1.7, size: 0.11 }, { id: 'triton', parent: 'neptune', r: 1.0, size: 0.08 },
+];
+const SB = Object.fromEntries(SYS_BODIES.map(b => [b.id, b]));
+const SYS_NAME = id => id === 'earth' ? 'Earth' : id === 'jupiter' ? 'Jupiter' : id === 'saturn' ? 'Saturn' : id === 'neptune' ? 'Neptune' : ucf(BODY[id].name);
+// each body's look: base colours for its noise, and what it turns into
+const LOOK = {
+  mercury: ['#6f6862', '#a39a91'], venus: ['#c9a960', '#efdca4'], mars: ['#7a3420', '#c8673a'], ceres: ['#55524e', '#8c8780'], psyche: ['#6b6661', '#a7a09a'],
+  luna: ['#6c6c6c', '#b4b4b4'], orbit: ['#8a8f99', '#c7ccd6'], europa: ['#a89a84', '#efe8dc'], ganymede: ['#6e6559', '#bdb2a2'], callisto: ['#4b443c', '#8f8576'],
+  enceladus: ['#c9d3dc', '#ffffff'], titan: ['#a8682a', '#e0a050'], triton: ['#9c8f92', '#e6dadc'],
+  jupiter: ['#9c7650', '#e8d2b0'], saturn: ['#b89a64', '#efdcae'], neptune: ['#2c4aa8', '#6f93e8'],
+};
+const _sc = new Map();
+function facColor(f) {
+  if (!f) return col(PALETTE.foreground);
+  let c = _sc.get(f.id);
+  if (!c) {
+    if (f.kind === 'machine') c = col(PALETTE.magenta);
+    else if (f.kind === 'earth') c = polColor({ id: f.pol, gov: '' }).clone();
+    else { c = NATION_BASE[(f.id * 3 + 2) % NATION_BASE.length].clone(); const t = (hash(f.id * 313) - 0.5) * 0.8; c.lerp(new THREE.Color(t > 0 ? '#ffffff' : '#000000'), Math.abs(t) * 0.5); }
+    _sc.set(f.id, c);
+  }
+  return c;
+}
+function noiseField(W, H, seed) {
+  const g = (x, y, s) => hash(((x % s + s) % s) * 7919 + y * 104729 + seed * 13 + s * 31);
+  const f = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    let v = 0, a = 0.5;
+    for (let o = 0, s = 6; o < 5; o++, s *= 2, a *= 0.5) {
+      const fx = x / W * s, fy = y / H * s * 0.5, x0 = Math.floor(fx), y0 = Math.floor(fy), tx = fx - x0, ty = fy - y0;
+      const sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty);
+      const top = g(x0, y0, s) * (1 - sx) + g(x0 + 1, y0, s) * sx, bot = g(x0, y0 + 1, s) * (1 - sx) + g(x0 + 1, y0 + 1, s) * sx;
+      v += a * (top * (1 - sy) + bot * sy);
+    }
+    f[y * W + x] = v / 0.97;
+  }
+  return f;
+}
+
+function buildSystem() {
+  const S = V.sys = { root: new THREE.Group(), bodies: {}, pick: [], labels: {}, fleets: new Map(), fx: [], tracers: [], rocks: [], ships: [], key: {} };
+  S.root.visible = false;
+  scene.add(S.root);
+  S.light = new THREE.PointLight('#fff4e0', 2.6, 0, 0); S.light.visible = false; scene.add(S.light);
+  // the sun
+  S.sunCore = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 20), new THREE.MeshBasicMaterial({ color: '#fff2c8' }));
+  S.root.add(S.sunCore);
+  S.sunGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: V.glowTex, color: '#ffffff', depthWrite: false, blending: THREE.AdditiveBlending }));
+  S.root.add(S.sunGlow);
+  // orbits
+  const ringMat = new THREE.LineBasicMaterial({ color: mixc(PALETTE.foreground, PALETTE.background, 0.6), transparent: true, opacity: DARK ? 0.35 : 0.5 });
+  for (const b of SYS_BODIES) if (!b.parent) {
+    const pts = []; for (let k = 0; k <= 128; k++) { const a = k / 128 * Math.PI * 2; pts.push(new THREE.Vector3(Math.cos(a) * SYS_R(b.au), 0, Math.sin(a) * SYS_R(b.au))); }
+    if (b.id === 'ceres' || b.id === 'psyche') continue;
+    S.root.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), ringMat));
+  }
+  // the belt
+  {
+    const n = 1400, pos = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { const a = random() * Math.PI * 2, r = SYS_R(2.15 + random() * 1.15); pos.set([Math.cos(a) * r, (random() - 0.5) * 0.5, Math.sin(a) * r], i * 3); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    S.belt = new THREE.Points(g, new THREE.PointsMaterial({ color: mixc(PALETTE.foreground, PALETTE.background, 0.35), size: 1.2, sizeAttenuation: false, transparent: true, opacity: 0.6 }));
+    S.root.add(S.belt);
+  }
+  // the bodies: a sphere each, a painted texture, and the lights of any colony on it
+  for (const [k, b] of SYS_BODIES.entries()) {
+    const o = { b, ph: hash(k * 97 + 5) * Math.PI * 2, pos: new THREE.Vector3() };
+    if (b.id === 'earth') {
+      o.mesh = new THREE.Mesh(new THREE.SphereGeometry(b.size, 48, 32), new THREE.MeshStandardMaterial({ map: V.dayTex, roughness: 1 }));
+    } else if (b.id === 'orbit') {
+      o.mesh = new THREE.Mesh(new THREE.TorusGeometry(b.r, 0.012, 6, 60), new THREE.MeshBasicMaterial({ color: PALETTE.cyan, transparent: true, opacity: 0 }));
+      o.mesh.rotation.x = Math.PI / 2 - 0.25;
+    } else {
+      const cv = document.createElement('canvas'); cv.width = 128; cv.height = 64;
+      o.cv = cv; o.ctx = cv.getContext('2d'); o.h = noiseField(128, 64, k + 1);
+      o.tex = new THREE.CanvasTexture(cv); o.tex.colorSpace = THREE.SRGBColorSpace;
+      o.mesh = new THREE.Mesh(new THREE.SphereGeometry(b.size, 32, 20), new THREE.MeshStandardMaterial({ map: o.tex, roughness: 1, emissive: '#000000' }));
+      paintBody(o, null);
+    }
+    if (b.id === 'saturn') {
+      const ring = new THREE.Mesh(new THREE.RingGeometry(b.size * 1.3, b.size * 2.1, 64), new THREE.MeshBasicMaterial({ color: '#cdb98e', transparent: true, opacity: 0.55, side: THREE.DoubleSide }));
+      ring.rotation.x = Math.PI / 2 - 0.45; o.mesh.add(ring);
+    }
+    o.mesh.userData.body = b.id;
+    S.root.add(o.mesh); S.pick.push(o.mesh);
+    if (BODY[b.id]) {
+      const n = 160, pos = new Float32Array(n * 3), r = b.id === 'orbit' ? b.r : b.size * 1.02;
+      for (let i = 0; i < n; i++) {
+        if (b.id === 'orbit') { const a = random() * Math.PI * 2; pos.set([Math.cos(a) * r, Math.sin(a) * r, (random() - 0.5) * 0.02], i * 3); }
+        else { const u = random() * 2 - 1, t = random() * Math.PI * 2, s = Math.sqrt(1 - u * u); pos.set([s * Math.cos(t) * r, u * r, s * Math.sin(t) * r], i * 3); }
+      }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setDrawRange(0, 0);
+      o.lights = new THREE.Points(g, new THREE.PointsMaterial({ color: '#ffffff', size: 2.4, sizeAttenuation: false, transparent: true, opacity: 0.95, depthWrite: false }));
+      o.mesh.add(o.lights);
+      o.halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: V.glowTex, color: '#ffffff', transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending }));
+      o.halo.scale.setScalar(b.size * 6 + 0.3); S.root.add(o.halo);
+      const lab = document.createElement('div'); lab.className = 'slab'; $('syslabels').appendChild(lab); o.lab = lab;
+    } else if (!b.parent && b.id !== 'earth') {
+      const lab = document.createElement('div'); lab.className = 'slab dim'; lab.textContent = SYS_NAME(b.id); $('syslabels').appendChild(lab); o.lab = lab;
+    }
+    if (b.id === 'earth') { const lab = document.createElement('div'); lab.className = 'slab'; $('syslabels').appendChild(lab); o.lab = lab; }
+    S.bodies[b.id] = o;
+  }
+  // the Dyson swarm, close around the sun
+  {
+    const n = 1500, pos = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { const u = random() * 2 - 1, t = random() * Math.PI * 2, s = Math.sqrt(1 - u * u), r = 2.2 + random() * 0.8; pos.set([s * Math.cos(t) * r, u * r * 0.6, s * Math.sin(t) * r], i * 3); }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setDrawRange(0, 0);
+    S.dyson = new THREE.Points(g, new THREE.PointsMaterial({ color: mixc(PALETTE.yellow, '#ffffff', 0.4), size: 1.4, sizeAttenuation: false, transparent: true, opacity: 0.8 }));
+    S.root.add(S.dyson);
+  }
+  // fleets: little arrowheads, one instance per ship shown
+  const shipGeo = new THREE.ConeGeometry(0.045, 0.16, 5); shipGeo.rotateX(Math.PI / 2);
+  S.fleetMesh = new THREE.InstancedMesh(shipGeo, new THREE.MeshBasicMaterial({ color: '#ffffff' }), 480); S.fleetMesh.count = 0;
+  S.fleetMesh.instanceColor = new THREE.InstancedBufferAttribute(new Float32Array(480 * 3), 3);
+  S.root.add(S.fleetMesh);
+  // battle flashes, tracers, thrown rocks, starships
+  for (let i = 0; i < 40; i++) {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: V.glowTex, color: '#ffffff', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    s.visible = false; S.root.add(s); S.fx.push({ s, t: 0, dur: 1, size: 1 });
+  }
+  {
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(60 * 6), 3)); g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(60 * 6), 3)); g.setDrawRange(0, 0);
+    S.tracerLines = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9, depthWrite: false, blending: THREE.AdditiveBlending }));
+    S.root.add(S.tracerLines);
+  }
+  for (let i = 0; i < 6; i++) {
+    const m = new THREE.Mesh(new THREE.IcosahedronGeometry(0.09, 0), new THREE.MeshStandardMaterial({ color: '#8a8580', flatShading: true, emissive: PALETTE.orange, emissiveIntensity: 0.6 }));
+    m.visible = false; S.root.add(m); S.rocks.push({ m, t: 0, on: false, from: new THREE.Vector3() });
+  }
+  for (let i = 0; i < 4; i++) {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: V.glowTex, color: PALETTE.cyan, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    s.scale.setScalar(0.5); s.visible = false; S.root.add(s); S.ships.push({ s, t: 0, on: false, from: new THREE.Vector3(), dir: new THREE.Vector3() });
+  }
+  S.cam = { yaw: 0.5, pitch: 0.75, dist: 46, target: new THREE.Vector3() };
+  S.earthCam = null;
+}
+
+// paint a body's face from its state: terraformed seas and forests, thawed ice, a baked or frozen crust
+function paintBody(o, w) {
+  const id = o.b.id, [lo, hi] = (LOOK[id] ?? ['#777777', '#bbbbbb']).map(c => col(c));
+  const c = w && BODY[id] ? solCol(w, id) : null;
+  const T = w && BODY[id] ? bodyTemp(w, id) : 0;
+  const terra = c?.terra ?? 0, thaw = w && BODY[id]?.icy ? clamp((T - 240) / 30, 0, 1) : 0;
+  const hot = clamp((T - 420) / 200, 0, 1), frozen = BODY[id]?.tt && terra > 0.2 && T < 235 ? 1 : 0;
+  const key = `${Math.round(terra * 20)}|${Math.round(thaw * 10)}|${Math.round(hot * 10)}|${frozen}`;
+  if (o.key === key) return;
+  o.key = key;
+  const img = o.ctx.createImageData(128, 64), d = img.data, tmp = new THREE.Color();
+  const sea = col('#2b5d9c'), green = col('#3f7a3a'), ice = col('#eef3f6'), char = col('#2a1410'), ember = col('#ff6a2a');
+  const banded = id === 'jupiter' || id === 'saturn' || id === 'neptune';
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 128; x++) {
+    let h = o.h[y * 128 + x];
+    if (banded) h = 0.5 + 0.5 * Math.sin(y * 0.55 + h * 3);
+    tmp.copy(lo).lerp(hi, clamp(h * 1.3 - 0.15, 0, 1));
+    const lat = Math.abs(y / 63 * 2 - 1);
+    if (terra > 0) {
+      const lvl = terra * 0.55;
+      if (h < lvl) tmp.lerp(sea, clamp(terra * 1.6, 0, 0.95));
+      else if (terra > 0.45 && h < lvl + 0.25) tmp.lerp(green, clamp((terra - 0.45) * 2, 0, 0.85));
+      if (id === 'venus' || id === 'titan') tmp.lerp(col('#e8eef4'), (1 - terra) * 0.15);
+    }
+    if (thaw > 0 && h < thaw * 0.6) tmp.lerp(sea, 0.8);
+    if (frozen || (id === 'mars' && lat > 0.82 - terra * 0.1)) tmp.lerp(ice, frozen ? 0.8 : 0.7);
+    if (hot > 0) { tmp.lerp(char, hot * 0.85); if (h > 0.62) tmp.lerp(ember, hot * 0.6); }
+    const k = (y * 128 + x) * 4;
+    d[k] = tmp.r * 255; d[k + 1] = tmp.g * 255; d[k + 2] = tmp.b * 255; d[k + 3] = 255;
+  }
+  o.ctx.putImageData(img, 0, 0);
+  o.tex.needsUpdate = true;
+  o.mesh.material.emissive.set(hot > 0.3 ? ember : '#000000'); o.mesh.material.emissiveIntensity = hot * 0.25;
+}
+
+function sysBodyPos(id, t, out) {
+  const o = V.sys.bodies[id], b = o.b;
+  if (b.parent) {
+    sysBodyPos(b.parent, t, out);
+    const a = o.ph + t * 0.35 / b.r;
+    return out.add(_v.set(Math.cos(a) * b.r, Math.sin(a * 0.7) * b.r * 0.12, Math.sin(a) * b.r));
+  }
+  const a = o.ph + t * 0.035 / Math.sqrt(b.period), r = SYS_R(b.au);
+  return out.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+}
+const _sv = new THREE.Vector3(), _sw = new THREE.Vector3();
+const sysWhere = (id, t, out) => sysBodyPos(SB[id] ? id : 'earth', t, out);
+
+function sysReset() {
+  V.sysSeen = V.sysDeadSeen = V.sysWarSeen = false; V.sysFollow = null; _sc.clear();
+  if (V.sys) { V.sys.fleets.clear(); for (const o of Object.values(V.sys.bodies)) o.key = null; setSystemView(false, true); }
+}
+function setSystemView(on, quiet = false) {
+  const S = V.sys;
+  if (!S || !!V.sysOn === on) return;
+  V.sysOn = on;
+  V.earthRoot.visible = !on;
+  S.root.visible = on; S.light.visible = on; sun.visible = !on;
+  $('syslabels').style.display = on ? '' : 'none';
+  // each view keeps its own camera
+  if (on) { S.earthCam = { yaw, pitch, dist }; ({ yaw, pitch, dist } = S.cam); }
+  else { S.cam.yaw = yaw; S.cam.pitch = pitch; S.cam.dist = dist; if (S.earthCam) ({ yaw, pitch, dist } = S.earthCam); V.sysFollow = null; }
+  uiTimer = 0;
+  if (!quiet) sound(on ? 330 : 440, 0.15, 'triangle', on ? 220 : 660, 0.04);
+}
+
+function animateSystem(dt, t) {
+  const w = world, S = V.sys, sol = w.sol;
+  // the sun: bigger and redder as it swells, smaller and redder as it dies
+  const lum = sol.lum, rad = 1 * Math.pow(lum, 0.3);
+  S.sunCore.scale.setScalar(rad);
+  const red = clamp(Math.abs(Math.log(lum)) / 2.5, 0, 0.85);
+  S.sunCore.material.color.copy(col('#fff2c8')).lerp(col('#ff5a1e'), red).multiplyScalar(lum < 1 ? clamp(0.35 + lum * 0.65, 0.3, 1) : 1);
+  S.sunGlow.scale.setScalar(9 * rad * clamp(Math.sqrt(lum), 0.4, 2.2));
+  S.sunGlow.material.color.copy(S.sunCore.material.color);
+  S.light.intensity = 2.6 * clamp(Math.pow(lum, 0.35), 0.25, 2);
+  S.light.color.copy(S.sunCore.material.color).lerp(col('#ffffff'), 0.5);
+  S.belt.rotation.y = t * 0.006;
+  S.dyson.rotation.y = t * 0.05;
+  S.dyson.geometry.setDrawRange(0, Math.round(w.space.dyson * 1500));
+  // bodies, their looks, their lights and their labels
+  const cvs = renderer.domElement, half = { x: innerWidth / 2, y: innerHeight / 2 };
+  for (const id in S.bodies) {
+    const o = S.bodies[id];
+    sysBodyPos(id, t, o.pos);
+    if (id === 'orbit') { sysBodyPos('earth', t, o.mesh.position); }
+    else { o.mesh.position.copy(o.pos); o.mesh.rotation.y = t * (o.b.parent ? 0.1 : 0.15); }
+    if (o.cv && (S.paintTick ?? 0) <= 0) paintBody(o, w);
+    const c = BODY[id] ? solCol(w, id) : null, f = c ? facOf(w, c.fac) : null;
+    if (o.lights) {
+      const n = c ? Math.min(160, Math.round(Math.max(0, Math.log10(c.pop + 1) - 2.5) * 30)) : 0;
+      o.lights.geometry.setDrawRange(0, n);
+      if (f) o.lights.material.color.copy(facColor(f)).lerp(col('#ffffff'), 0.25);
+      o.halo.position.copy(o.pos);
+      o.halo.material.opacity = c ? clamp(Math.log10(c.pop + 1) / 9, 0.08, 0.5) * (c.block > w.year ? 0.5 + 0.5 * Math.sin(t * 6) : 1) : 0;
+      if (f) o.halo.material.color.copy(facColor(f));
+      if (id === 'orbit') o.mesh.material.opacity = c ? 0.6 : 0;
+    }
+    if (id === 'earth') o.mesh.material.color.setScalar(w.planetDead ? 0.35 : 1);
+    if (o.lab) {
+      _sv.copy(o.pos).project(camera);
+      const vis = _sv.z < 1 && Math.abs(_sv.x) < 1.1 && Math.abs(_sv.y) < 1.1 && (BODY[id] ? !!c || id === 'mars' : true) && (!o.b.parent || dist < 22 || V.sysFollow === id || V.sysFollow === o.b.parent);
+      o.lab.style.display = vis ? '' : 'none';
+      if (vis) {
+        o.lab.style.transform = `translate(${Math.round(half.x + _sv.x * half.x + 8)}px, ${Math.round(half.y - _sv.y * half.y - 8)}px)`;
+        if (id === 'earth') {
+          const ep = earthPop(w);
+          o.lab.innerHTML = `Earth <span class="dim">${w.planetDead ? 'dead' : ep < 50 ? (w.pols.some(p => p.gov === 'machine') ? 'machines' : 'empty') : fmtShort(ep)}</span>`;
+        } else if (BODY[id]) {
+          const html = c ? `<span class="dot" style="background:${css(facColor(f))}"></span>${SYS_NAME(id)} <span class="dim">${fmtShort(c.pop)}${c.terra > 0.02 ? ` · ${Math.round(c.terra * 100)}% green` : ''}</span>${c.block > w.year ? ' <span class="bad">blockaded</span>' : ''}${isMachine(f) ? ' <span class="fut">machine</span>' : ''}` : `<span class="dim">${SYS_NAME(id)}</span>`;
+          if (o.lab._h !== html) { o.lab.innerHTML = html; o.lab._h = html; }
+        }
+      }
+    }
+  }
+  S.paintTick = (S.paintTick ?? 0) <= 0 ? 1 : S.paintTick - dt;
+  // fleets: each faction's ships gather where its fleet is, and fly there when it moves
+  let k = 0;
+  const alive = new Set();
+  for (const f of sol.facs) {
+    if (f.dead || f.fleet < 0.4) continue;
+    alive.add(f.id);
+    let F = S.fleets.get(f.id);
+    sysWhere(f.at, t, _sw);
+    if (!F) { F = { pos: _sw.clone(), at: f.at, moving: 0 }; S.fleets.set(f.id, F); }
+    if (F.at !== f.at) { F.at = f.at; F.moving = 1; }
+    const before = _sv.copy(F.pos);
+    F.pos.lerp(_sw, 1 - Math.exp(-dt * (F.moving ? 0.9 : 4)));
+    const dir = _sw.clone().sub(before);
+    if (F.pos.distanceTo(_sw) < 0.3) F.moving = 0;
+    const n = Math.min(26, Math.max(1, Math.round(Math.sqrt(f.fleet) * 2.6))), colr = facColor(f);
+    const bsz = (SB[f.at === 'earth' ? 'earth' : f.at]?.size ?? 0.3);
+    for (let i = 0; i < n && k < 480; i++, k++) {
+      const a = t * (F.moving ? 0 : 0.25) + i / n * Math.PI * 2 + f.id, rr = F.moving ? 0.12 + (i % 5) * 0.05 : bsz + 0.35 + (i % 3) * 0.08;
+      _v.set(Math.cos(a) * rr, ((i % 4) - 1.5) * 0.05, Math.sin(a) * rr).add(F.pos);
+      if (F.moving && dir.lengthSq() > 1e-8) _q.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir.normalize());
+      else _q.setFromUnitVectors(new THREE.Vector3(0, 0, 1), _sv.set(-Math.sin(a), 0, Math.cos(a)));
+      _s3.setScalar(1);
+      S.fleetMesh.setMatrixAt(k, _m4.compose(_v, _q, _s3));
+      S.fleetMesh.setColorAt(k, colr);
+    }
+  }
+  for (const id of [...S.fleets.keys()]) if (!alive.has(id)) S.fleets.delete(id);
+  S.fleetMesh.count = k;
+  S.fleetMesh.instanceMatrix.needsUpdate = true;
+  if (S.fleetMesh.instanceColor) S.fleetMesh.instanceColor.needsUpdate = true;
+  // effects
+  for (const e of S.fx) if (e.s.visible) {
+    e.t += dt; const q = e.t / e.dur;
+    if (q >= 1) { e.s.visible = false; continue; }
+    e.s.scale.setScalar(e.size * (0.4 + q)); e.s.material.opacity = 1 - q;
+  }
+  const tp = S.tracerLines.geometry.attributes.position, tc = S.tracerLines.geometry.attributes.color;
+  let v = 0;
+  for (const tr of S.tracers) {
+    tr.t -= dt;
+    if (tr.t <= 0) continue;
+    if (random() < 0.5) continue;                          // flicker
+    tp.setXYZ(v, tr.a.x, tr.a.y, tr.a.z); tc.setXYZ(v, tr.c.r, tr.c.g, tr.c.b); v++;
+    tp.setXYZ(v, tr.b.x, tr.b.y, tr.b.z); tc.setXYZ(v, tr.c.r, tr.c.g, tr.c.b); v++;
+  }
+  S.tracers = S.tracers.filter(tr => tr.t > 0);
+  tp.needsUpdate = true; tc.needsUpdate = true; S.tracerLines.geometry.setDrawRange(0, v);
+  for (const r of S.rocks) if (r.on) {
+    r.t += dt / 3.2;
+    sysWhere(r.to, t, _sw);
+    if (r.t >= 1) { r.on = false; r.m.visible = false; sysFlash(_sw, PALETTE.orange, 2.2, 1.8); sysFlash(_sw, '#ffffff', 0.9, 0.8); continue; }
+    r.m.position.copy(r.from).lerp(_sw, r.t * r.t);
+    r.m.rotation.x += dt * 2; r.m.rotation.y += dt * 1.3;
+  }
+  for (const sh of S.ships) if (sh.on) {
+    sh.t += dt; sh.s.position.copy(sh.from).addScaledVector(sh.dir, sh.t * sh.t * 2.2);
+    sh.s.material.opacity = clamp(1 - sh.t / 10, 0, 1);
+    if (sh.t > 10) { sh.on = false; sh.s.visible = false; }
+  }
+  // the camera follows a chosen colony
+  const tgt = V.sysFollow ? sysWhere(V.sysFollow, t, _sw) : _sw.set(0, 0, 0);
+  S.cam.target.lerp(tgt, 1 - Math.exp(-dt * 3));
+}
+const fmtShort = n => n >= 1e9 ? (n / 1e9).toFixed(1) + 'B' : n >= 1e6 ? Math.round(n / 1e6) + 'M' : n >= 1e3 ? Math.round(n / 1e3) + 'K' : Math.round(n) + '';
+function sysFlash(at, color, size, dur) {
+  const S = V.sys, e = S.fx.find(o => !o.s.visible) ?? S.fx[0];
+  e.t = 0; e.dur = dur; e.size = size; e.s.position.copy(at); e.s.material.color.set(color); e.s.visible = true;
+}
+function sysEvent(e, t) {
+  const S = V.sys, w = world;
+  if (!S) return;
+  const at = id => sysWhere(id, t, new THREE.Vector3());
+  if (e.type === 'sbattle') {
+    const p = at(e.body), fa = facOf(w, e.a), fb = facOf(w, e.b);
+    for (let i = 0; i < (e.big ? 10 : 5); i++) {
+      const off = () => new THREE.Vector3(random() - 0.5, (random() - 0.5) * 0.4, random() - 0.5).multiplyScalar(1.4);
+      S.tracers.push({ a: p.clone().add(off()), b: p.clone().add(off()), c: facColor(random() < 0.5 ? fa : fb), t: 1.2 + random() * 1.2 });
+      if (i < 4) setTimeout(() => V.sysOn && sysFlash(p.clone().add(off()), random() < 0.5 ? PALETTE.orange : '#ffffff', 0.35 + random() * 0.4, 0.7), i * 220);
+    }
+    if (V.sysOn) { noise(0.5, e.big ? 0.12 : 0.06, 900); }
+    if (!V.sysWarSeen) { V.sysWarSeen = true; banner('WAR BETWEEN WORLDS', 'fleets clash in space'); }
+  } else if (e.type === 'srock') {
+    const r = S.rocks.find(o => !o.on); if (!r) return;
+    r.on = true; r.t = 0; r.to = e.body; r.m.visible = true;
+    r.from.copy(at(e.from ?? 'ceres'));
+    if (!e.miss) banner('A ROCK IS THROWN', `an asteroid falls on ${e.body === 'earth' ? 'Earth' : SYS_NAME(e.body)}`);
+  } else if (e.type === 'sfound') { sysFlash(at(e.body), PALETTE.cyan, 1.2, 2.2); if (V.sysOn) sound(520, 0.2, 'triangle', 780, 0.04); }
+  else if (e.type === 'slost') { sysFlash(at(e.body), PALETTE.red, 2, 3); banner('A COLONY DIES', SYS_NAME(e.body)); noise(1, 0.2, 300); }
+  else if (e.type === 'smachine') { sysFlash(at(e.body), PALETTE.magenta, 1.8, 2.5); if (e.big) banner('A MACHINE RISES', `on ${SYS_NAME(e.body)}`); }
+  else if (e.type === 'sdis' && e.big) sysFlash(at(e.body), PALETTE.red, 0.9, 1.6);
+  else if (e.type === 'stech') sysFlash(at(e.body ?? 'earth'), PALETTE.magenta, 0.8, 1.6);
+  else if (e.type === 'swar') sysFlash(at(e.body), PALETTE.red, 1.4, 2);
+  else if (e.type === 'starship') {
+    const sh = S.ships.find(o => !o.on); if (!sh) return;
+    sh.on = true; sh.t = 0; sh.s.visible = true; sh.from.copy(at(e.body ?? 'earth')); sh.dir.set(random() - 0.5, 0.4 + random() * 0.5, random() - 0.5).normalize();
+  }
+}
+
+// the colony card, in place of the nation card
+function updateColony() {
+  const w = world, c = solCol(w, V.sysFollow) ?? w.sol.cols.filter(x => x.body === V.sysFollow).sort((a, b) => b.founded - a.founded)[0];
+  if (!c) { $('nation-head').innerHTML = `<div class="nt">${esc(SYS_NAME(V.sysFollow))}</div><div class="sub dim">No one lives here yet</div>`; $('nation-body').innerHTML = ''; clearCanvas($('ncv')); return; }
+  const b = BODY[c.body], f = facOf(w, c.fac), T = bodyTemp(w, c.body);
+  const H = [`<div class="row"><span class="nt"><span class="dot" style="background:${css(facColor(f))}"></span>${esc(ucf(b.name))}</span><span class="dim sub">click space to let go</span></div>`];
+  H.push(`<div class="sub dim">${f ? esc(ucf(facName(w, f))) : ''} · ${SOL_GOV[f?.kind === 'earth' ? 'earth' : f?.gov]?.name ?? ''}${c.folk ? ` · <span class="warn">the ${c.folk}</span>` : ''}</div>`);
+  if (c.lost) H.push(`<div class="bad">Lost in year ${c.lost.toLocaleString()}</div>`);
+  $('nation-head').innerHTML = H.join('');
+  drawSpark($('ncv'), c.hist.concat(c.lost ? [] : [[w.year, c.pop]]), facColor(f), `PEOPLE SINCE ${realYear(c.founded).toUpperCase()}`, `peak ${fmtPop(c.peak)}`);
+  const B = [`<div>${fmtPop(c.pop)} people <span class="dim">· room for ${fmtPop(c.K ?? 0)}</span></div>`];
+  B.push(`<div class="row"><span>Feeds itself ${bar(c.self, c.self < 0.5 ? 'orange' : 'green')}</span><span>Calm ${bar(c.stab, c.stab < 0.35 ? 'red' : 'green')}</span></div>`);
+  if (b.tt) B.push(`<div class="row"><span>Terraformed ${bar(c.terra, 'green')}</span><span>${Math.round(c.terra * 100)}%</span></div>`);
+  B.push(`<div class="sub dim">${Math.round(T - 273)}°C on the surface · ${b.au} AU from the sun${w.sol.lum !== 1 ? ` · the sun at ${Math.round(w.sol.lum * 100)}%` : ''}</div>`);
+  const foes = f ? w.sol.wars.filter(x => x.a === f.id || x.b === f.id).map(x => facOf(w, x.a === f.id ? x.b : x.a)).filter(Boolean) : [];
+  if (c.block > w.year) B.push(`<div class="bad sub">Blockaded until year ${c.block.toLocaleString()}</div>`);
+  B.push(foes.length ? `<div class="bad sub">At war with ${foes.slice(0, 3).map(q => esc(facName(w, q))).join(', ')}</div>` : '<div class="sub dim">At peace</div>');
+  if (f && f.fleet >= 0.5) B.push(`<div class="sub dim">${esc(ucf(facName(w, f)))} has ${Math.round(f.fleet)} warship${Math.round(f.fleet) === 1 ? '' : 's'}</div>`);
+  if (c.ai) B.push(`<div class="sub fut">${{ partner: 'Its AI is a friend', mind: 'Run by its own AI', machine: 'Held by the machines' }[c.ai]}</div>`);
+  if (c.adapt.length) B.push(`<h4>WHAT THEY LEARNED</h4><div class="sub">${c.adapt.map(a => esc(ADAPT[a])).join(' · ')}</div>`);
+  B.push('<h4>THEIR STORY</h4>');
+  B.push(c.events.length ? c.events.slice(0, 7).map(l => `<div class="lg ${l.kind}"><span class="y">${l.year.toLocaleString()}</span> ${esc(ucf(l.text))}</div>`).join('') : '<div class="sub dim">Nothing written about them yet</div>');
+  $('nation-body').innerHTML = B.join('');
+}
+function clearCanvas(cv) { const g = cv.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, cv.width, cv.height); }
+function drawSpark(cv, ph, color, head, right) {
+  const dpr = Math.min(2, devicePixelRatio || 1), Wc = cv.clientWidth || 316, Hc = 46;
+  if (cv.width !== Math.round(Wc * dpr)) { cv.width = Math.round(Wc * dpr); cv.height = Math.round(Hc * dpr); }
+  const g = cv.getContext('2d');
+  g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, Wc, Hc);
+  ph = ph.filter(r => r[1] > 0);
+  if (ph.length < 2) return;
+  const lo = Math.log10(Math.max(1e3, Math.min(...ph.map(r => r[1])))), hi = Math.log10(Math.max(...ph.map(r => r[1]))) + 0.05, y1 = ph[ph.length - 1][0];
+  const X = y => (y - ph[0][0]) / Math.max(1, y1 - ph[0][0]) * (Wc - 2) + 1, Y = n => Hc - 3 - (Math.log10(Math.max(n, 1e3)) - lo) / Math.max(0.1, hi - lo) * (Hc - 14);
+  g.beginPath(); g.moveTo(X(ph[0][0]), Hc);
+  for (const r of ph) g.lineTo(X(r[0]), Y(r[1]));
+  g.lineTo(X(y1), Hc); g.closePath();
+  g.fillStyle = css(color); g.globalAlpha = 0.18; g.fill(); g.globalAlpha = 1;
+  g.beginPath(); ph.forEach((r, k) => k ? g.lineTo(X(r[0]), Y(r[1])) : g.moveTo(X(r[0]), Y(r[1])));
+  g.strokeStyle = css(color); g.lineWidth = 1.5; g.stroke();
+  g.font = '10px ui-monospace, monospace'; g.fillStyle = GRAPH_DIM();
+  g.fillText(head, 1, 9); g.textAlign = 'right'; g.fillText(right, Wc - 1, 9); g.textAlign = 'left';
+}
+function sysTipHTML() {
+  if (!V.mouse) return null;
+  pointer.set(V.mouse.x / innerWidth * 2 - 1, -(V.mouse.y / innerHeight) * 2 + 1);
+  const hit = pick(V.sys.pick);
+  if (!hit) return null;
+  const id = hit.object.userData.body, w = world;
+  if (id === 'earth') return `<b>Earth</b><div class="dim">${fmtPop(earthPop(w))} people · click to go back to Earth</div>`;
+  if (!BODY[id]) return `<b>${SYS_NAME(id)}</b>`;
+  const c = solCol(w, id), f = c ? facOf(w, c.fac) : null, T = bodyTemp(w, id);
+  if (!c) return `<b>${SYS_NAME(id)}</b><div class="dim">No one lives here · ${Math.round(T - 273)}°C</div>`;
+  return `<b>${SYS_NAME(id)}</b><div><span class="dot" style="background:${css(facColor(f))}"></span>${esc(ucf(facName(w, f)))}</div><div>${fmtPop(c.pop)} people${c.folk ? ` · the ${c.folk}` : ''}</div><div class="dim">${Math.round(T - 273)}°C${c.terra > 0.02 ? ` · ${Math.round(c.terra * 100)}% terraformed` : ''} · click to follow</div>`;
+}
+// what the panel says about the system
+function solHTML(w) {
+  const S = w.sol, cols = S.cols.filter(c => !c.lost);
+  if (!cols.length && S.lum === 1) return '';
+  const L = ['<h4>THE SOLAR SYSTEM</h4>'], top = V.sysOn ? 9 : 5;
+  for (const c of [...cols].sort((a, b) => b.pop - a.pop).slice(0, top)) {
+    const f = facOf(w, c.fac), war = f && atWarAny(w, f);
+    L.push(`<div class="nat"><span class="dot" style="background:${css(facColor(f))}"></span>${esc(SYS_NAME(c.body))}<span class="dim sub">&nbsp;${esc(f ? facName(w, f) : '')}</span><b>${fmtShort(c.pop)}${war ? ' <span class="bad">⚔</span>' : ''}</b></div>`);
+  }
+  if (cols.length > top) L.push(`<div class="sub dim">and ${cols.length - top} more colon${cols.length - top === 1 ? 'y' : 'ies'}</div>`);
+  const facs = S.facs.filter(f => !f.dead && facCols(w, f).length), wars = S.wars.length;
+  if (cols.length) L.push(`<div class="row dim sub"><span>${facs.length} power${facs.length === 1 ? '' : 's'} in space</span><span>${wars ? `<span class="bad">${wars} war${wars > 1 ? 's' : ''} between worlds</span>` : 'at peace'}</span></div>`);
+  if (Math.abs(S.lum - 1) > 0.01) L.push(`<div class="row"><span>The sun</span><span class="${S.lum > 1 ? 'warn' : 'cy'}">${Math.round(S.lum * 100)}% of today's light${S.lift > 0.01 ? ' · being steadied' : ''}</span></div>`);
+  return L.join('');
 }
 
 // ---------------------------------------------------------------- panels
@@ -2941,6 +3943,13 @@ function worldHTML() {
   if (off > 1) L.push(`<div class="row"><span>Beyond Earth</span><span class="cy">${fmtPop(off)}</span></div>`);
   const nations = w.pols.filter(p => p.gov !== 'band' && p.gov !== 'machine').length, bands = w.pols.filter(p => p.gov === 'band').length;
   L.push(`<div class="row dim"><span>${nations} state${nations === 1 ? '' : 's'}${bands ? ` · ${bands} foraging peoples` : ''}</span><span>${w.wars.length ? `<span class="bad">${w.wars.length} at war</span>` : 'at peace'}</span></div>`);
+  if (V.sysOn) {
+    if (w.ai) L.push(`<h4>ARTIFICIAL INTELLIGENCE</h4><div class="fut">${{ partner: 'Partners with humanity', steward: 'Stewards the world', contained: 'Kept in a box', takeover: 'Quietly in control', revolt: 'AT WAR WITH HUMANITY', won: 'Defeated and banned', lost: 'Victorious' }[w.ai.outcome] ?? 'Growing'}</div>`);
+    const s = w.space, flying = s.ships.filter(x => !x.done).length;
+    if (s.dyson > 0.001 || flying) L.push(`<div class="sub" style="margin-top:6px">${s.dyson > 0.001 ? `Dyson swarm ${Math.round(s.dyson * 100)}%` : ''}${flying ? ` · <span class="cy">${flying} starship${flying > 1 ? 's' : ''} under way</span>` : ''}</div>`);
+    L.push(solHTML(w));
+    return L.join('');
+  }
   L.push('<h4>GREAT POWERS</h4>');
   for (const p of [...w.pols].sort((a, b) => b.pop - a.pop).slice(0, 3)) {
     L.push(`<div class="nat"><span class="dot" style="background:${css(polColor(p))}"></span>${esc(title(p))}<b>${fmtPop(p.pop)}</b></div>`);
@@ -2972,14 +3981,12 @@ function worldHTML() {
     L.push('<h4>SPACE</h4>');
     const bits = [`${Math.round(s.sats).toLocaleString()} satellites`];
     if (s.stations >= 1) bits.push(`${Math.floor(s.stations)} stations`);
-    if (s.moon > 5) bits.push(`Moon ${fmtPop(s.moon)}`);
-    if (s.mars > 5) bits.push(`Mars ${fmtPop(s.mars)}`);
-    if (s.belt > 5) bits.push(`outer worlds ${fmtPop(s.belt)}`);
     if (s.dyson > 0.001) bits.push(`Dyson swarm ${Math.round(s.dyson * 100)}%`);
     const flying = s.ships.filter(x => !x.done).length;
     if (flying) bits.push(`<span class="cy">${flying} starship${flying > 1 ? 's' : ''} under way</span>`);
     L.push(`<div class="sub">${bits.join(' · ')}</div>`);
   }
+  L.push(solHTML(w));
   return L.join('');
 }
 
@@ -3026,6 +4033,7 @@ function cellAt(x, y) {
 }
 function tipHTML() {
   if (!V.mouse || dragging) return null;
+  if (V.sysOn) return sysTipHTML();
   const cell = cellAt(V.mouse.x, V.mouse.y);
   if (cell < 0) return null;
   const w = world;
@@ -3079,6 +4087,7 @@ const TRAITS = g => [g.aggr > 0.65 && 'warlike', g.aggr < 0.3 && 'peaceful', g.c
   g.greed < 0.3 && 'public-minded', g.caution > 0.65 && 'cautious', g.explore > 0.65 && 'explorers', g.auth > 0.68 && 'authoritarian', g.auth < 0.25 && 'free-spirited'].filter(Boolean);
 function updateNation() {
   const box = $('nation');
+  if (V.sysOn && V.sysFollow) { box.classList.add('show'); $('threats').style.display = 'none'; updateColony(); return; }
   box.classList.toggle('show', !!follow);
   $('threats').style.display = follow ? 'none' : '';
   if (!follow) return;
@@ -3224,6 +4233,7 @@ function drawHistory(cv, w, fp = null, big = false) {
 function liveBegin(n) {
   live = { n, tick: 0, acc: 0, behind: 0, from: 0 };
   V.firstShip = false;
+  sysReset();
   world = makeWorld(E, liveSeed(n));
   _pc.clear(); _fc.clear();
   if (follow) stopFollow();
@@ -3275,7 +4285,18 @@ function liveBadge() {
 }
 
 // ---------------------------------------------------------------- the end of a world: a quick recap, then the full report
-const RECAP_TECHS = ['agri', 'writing', 'iron', 'printing', 'steam', 'electricity', 'flight', 'fission', 'computers', 'internet', 'agi', 'fusion', 'mars', 'starship'];
+const RECAP_TECHS = ['agri', 'writing', 'iron', 'printing', 'steam', 'electricity', 'flight', 'fission', 'computers', 'internet', 'agi', 'fusion', 'mars', 'terraform', 'starship'];
+function spaceRecap(w) {
+  const S = w.sol;
+  if (!S?.cols.length) return '';
+  const alive = S.cols.filter(c => !c.lost), big = [...S.facs].filter(f => !f.dead && facCols(w, f).length).sort((a, b) => facCols(w, b).reduce((x, c) => x + c.pop, 0) - facCols(w, a).reduce((x, c) => x + c.pop, 0))[0];
+  const green = S.cols.filter(c => c.terra >= 1).map(c => SYS_NAME(c.body));
+  return `<h3>BEYOND EARTH</h3><p class="ln">${S.stats.founded} colonies founded, ${S.lostCols} lost · at most ${fmtPop(S.peakOff)} people off Earth</p>
+    <p class="ln">${S.stats.battles ? `${S.stats.battles} battles in space, ${Math.round(S.stats.shipsLost)} warships lost${S.stats.rocks ? `, ${S.stats.rocks} asteroid${S.stats.rocks > 1 ? 's' : ''} thrown` : ''}` : 'No war between worlds'}${S.stats.freed ? ` · ${S.stats.freed} colonies broke away` : ''}</p>
+    ${green.length ? `<p class="ln good">Terraformed: ${esc(green.join(', '))}</p>` : ''}
+    ${big ? `<p class="ln"><span class="dot" style="background:${css(facColor(big))}"></span>${esc(ucf(facName(w, big)))} <span class="dim">the greatest power in space, holding ${facCols(w, big).map(c => SYS_NAME(c.body)).join(', ')}</span></p>` : ''}
+    ${Math.abs(S.lum - 1) > 0.02 ? `<p class="ln warn">The sun ended at ${Math.round(S.lum * 100)}% of today's light</p>` : ''}`;
+}
 function recapHTML(w) {
   const span = (v, l) => `<div class="tile"><b>${v}</b><span>${l}</span></div>`;
   const tiles = [
@@ -3312,6 +4333,7 @@ function recapHTML(w) {
       ${powers ? `<h3>GREAT POWERS AT THE END</h3>${powers}` : ''}
       ${faith ? `<h3>GREATEST FAITH</h3><p class="ln">${esc(cap(faith.name))} <span class="dim">born in ${esc(faith.home)}, ${fmtPop(faith.peak)} at its height</span></p>` : ''}
       ${ai ? `<h3>ARTIFICIAL INTELLIGENCE</h3><p class="ln">AI ${ai}</p>` : ''}
+      ${spaceRecap(w)}
       ${fig ? `<h3>A NAME TO REMEMBER</h3><p class="ln"><b>${esc(cap(fig.name))}</b> <span class="dim">${realYear(fig.year)}</span> ${esc(fig.deed)}</p>` : ''}
     </div></div>`;
 }
@@ -3379,7 +4401,7 @@ function saveWorld() {
 }
 function loadWorld() {
   if (LIVE) return null;
-  try { const s = JSON.parse(localStorage.getItem(`omarchy-game:${NAME}:world`)); if (s && s.v === 1 && Array.isArray(s.pop) && s.pop.length === E.M) return deserialize(E, s); } catch {}
+  try { const s = JSON.parse(localStorage.getItem(`omarchy-game:${NAME}:world`)); if (s && s.v === 2 && Array.isArray(s.pop) && s.pop.length === E.M) return deserialize(E, s); } catch {}
   return null;
 }
 addEventListener('pagehide', saveWorld);
@@ -3387,6 +4409,7 @@ addEventListener('beforeunload', saveWorld);
 
 function freshWorld() {
   V.firstShip = false;
+  sysReset();
   world = makeWorld(E, Math.floor(random() * 4294967296));
   _pc.clear(); _fc.clear();
   if (follow) stopFollow();
@@ -3420,6 +4443,7 @@ function finishWorld() {
 
 // ---------------------------------------------------------------- frame hooks
 function resized() {}
+const zoomLim = () => V.sysOn ? [3, 90] : [1.45, 9];
 
 function reset() {
   // On the title screen the world shown behind it is the one Space starts; after a world ends, a new one rolls.
@@ -3434,13 +4458,15 @@ function update(dt) {
   if (isHeld('right')) yaw -= dt * 1.1;
   if (isHeld('up')) pitch = clamp(pitch + dt * 0.9, -1.35, 1.35);
   if (isHeld('down')) pitch = clamp(pitch - dt * 0.9, -1.35, 1.35);
-  if (isHeld('zoomIn')) dist = clamp(dist * (1 - dt * 0.8), 1.45, 9);
-  if (isHeld('zoomOut')) dist = clamp(dist * (1 + dt * 0.8), 1.45, 9);
+  if (isHeld('zoomIn')) dist = clamp(dist * (1 - dt * 0.8), ...zoomLim());
+  if (isHeld('zoomOut')) dist = clamp(dist * (1 + dt * 0.8), ...zoomLim());
+  if (wasPressed('system')) setSystemView(!V.sysOn);
   if (!LIVE) for (let k = 0; k < 4; k++) if (wasPressed('speed' + (k + 1))) speedIdx = k;
   if (wasPressed('map')) nextMap();
   if (wasPressed('graphs')) toggleGraphs();
   if (follow && ['left', 'right', 'up', 'down'].some(isHeld)) follow.lock = false;
-  if (wasPressed('follow')) {
+  if (wasPressed('follow') && V.sysOn) V.sysFollow = null;
+  else if (wasPressed('follow')) {
     if (follow && follow.lock) stopFollow();
     else if (follow && polOf(world, follow.id)) follow.lock = true;
     else {
@@ -3494,6 +4520,17 @@ function draw(dt) {
   const t = now / 1000;
   // following: clicks choose, the camera keeps the capital in front, and a fallen nation hands over to its conqueror
   const live = state === 'playing' || state === 'paused';
+  if (V.click && V.sysOn) {
+    pointer.set(V.click.x / innerWidth * 2 - 1, -(V.click.y / innerHeight) * 2 + 1);
+    const hit = pick(V.sys.pick), id = hit?.object.userData.body;
+    V.click = null;
+    if (live) {
+      if (id === 'earth') setSystemView(false);
+      else if (id && BODY[id]) { V.sysFollow = id; dist = Math.min(dist, 9); uiTimer = 0; sound(520, 0.12, 'triangle', 780, 0.05); }
+      else if (id) { V.sysFollow = null; uiTimer = 0; }
+      else { V.sysFollow = null; uiTimer = 0; }
+    }
+  }
   if (V.click) {
     const c = cellAt(V.click.x, V.click.y), o = c >= 0 && E.land[c] ? world.owner[c] : -1;
     V.click = null;
@@ -3507,7 +4544,7 @@ function draw(dt) {
       follow.gone.t -= dt;
       if (follow.gone.t <= 0) { const h = follow.gone.heir != null ? polOf(world, follow.gone.heir) : null; if (h) startFollow(h, true); else stopFollow(); }
     }
-    if (p && follow.lock && !dragging) {
+    if (p && follow.lock && !dragging && !V.sysOn) {
       const v = cellWorld(p.cap, _v);
       const ty = Math.atan2(v.x, v.z), tp = clamp(Math.asin(clamp(v.y, -1, 1)), -1.2, 1.2), k = 1 - Math.exp(-2.5 * dt);
       yaw += Math.atan2(Math.sin(ty - yaw), Math.cos(ty - yaw)) * k;
@@ -3516,10 +4553,18 @@ function draw(dt) {
   }
   if (showGraphs && live) { V.graphTimer = (V.graphTimer ?? 0) - dt; if (V.graphTimer <= 0) { V.graphTimer = 1; drawHistory($('gcv'), world, follow ? polOf(world, follow.id) : null); } }
   // camera
-  camera.position.set(Math.cos(pitch) * Math.sin(yaw) * dist, Math.sin(pitch) * dist, Math.cos(pitch) * Math.cos(yaw) * dist);
-  camera.lookAt(0, 0, 0);
+  const ct = V.sysOn ? V.sys.cam.target : _sv.set(0, 0, 0);
+  camera.position.set(ct.x + Math.cos(pitch) * Math.sin(yaw) * dist, ct.y + Math.sin(pitch) * dist, ct.z + Math.cos(pitch) * Math.cos(yaw) * dist);
+  camera.lookAt(ct);
+  camera.updateMatrixWorld();
   V.atmo.position.set(0, 0, 0);
   animate(dt, t);
+  if (V.sysOn) animateSystem(dt, t);
+  // the first colony beyond the Moon opens the solar system view; so does a dead or empty Earth
+  if (state === 'playing' && !LIVE_CATCHING()) {
+    if (!V.sysSeen && world.sol.cols.some(c => !c.lost && c.body !== 'orbit' && c.body !== 'luna')) { V.sysSeen = true; setSystemView(true); banner('THE SOLAR SYSTEM', 'O switches between Earth and the planets'); }
+    if (!V.sysDeadSeen && world.sol.cols.some(c => !c.lost) && (world.planetDead || earthPop(world) < 50)) { V.sysDeadSeen = true; setSystemView(true); }
+  }
   if (state === 'playing') consumeEvents();
   soundGap -= dt;
   paintTimer -= dt; lightTimer -= dt;
@@ -3563,6 +4608,7 @@ function screenInput(code) {
 // first load: pick up a saved world, or roll a new one to show behind the title
 speedIdx = clamp(saved.get('speed', 0), 0, 3);
 function initialWorld() {
+  if (launchParam('debug')) window.ER = { V, get world() { return world; }, setSystemView, get cam() { return { yaw, pitch, dist }; }, set dist(v) { dist = v; } };
   if (LIVE) return liveJoin();
   world = loadWorld();
   if (!world) freshWorld(); else pristine = true;
@@ -3656,7 +4702,7 @@ function frame() {
 build();
 if (typeof resized === 'function') resized();
 reset();
-if (LIVE) { show('playing'); $('keys').textContent = 'V map · G graphs · click a nation or F to follow · drag or ←→↑↓ turn · scroll or +/− zoom'; }
+if (LIVE) { show('playing'); $('keys').textContent = 'O planets · V map · G graphs · click a nation or F to follow · drag or ←→↑↓ turn · scroll or +/− zoom'; }
 renderer.setAnimationLoop(frame);
 </script>
 </body>
