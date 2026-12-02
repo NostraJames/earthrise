@@ -3637,6 +3637,7 @@ function buildSystem() {
     s.scale.setScalar(0.5); s.visible = false; S.root.add(s); S.ships.push({ s, t: 0, on: false, from: new THREE.Vector3(), dir: new THREE.Vector3() });
   }
   S.cam = { yaw: 0.5, pitch: 0.75, dist: 46, target: new THREE.Vector3() };
+  S.root.visible = true; S.light.visible = true; renderer.compile(scene, camera); S.root.visible = false; S.light.visible = false;
   S.earthCam = null;
 }
 
@@ -3648,7 +3649,7 @@ function paintBody(o, w) {
   const terra = c?.terra ?? 0, thaw = w && BODY[id]?.icy ? clamp((T - 240) / 30, 0, 1) : 0;
   const hot = clamp((T - 420) / 200, 0, 1), frozen = BODY[id]?.tt && terra > 0.2 && T < 235 ? 1 : 0;
   const key = `${Math.round(terra * 20)}|${Math.round(thaw * 10)}|${Math.round(hot * 10)}|${frozen}`;
-  if (o.key === key) return;
+  if (o.key === key) return false;
   o.key = key;
   const img = o.ctx.createImageData(128, 64), d = img.data, tmp = new THREE.Color();
   const sea = col('#2b5d9c'), green = col('#3f7a3a'), ice = col('#eef3f6'), char = col('#2a1410'), ember = col('#ff6a2a');
@@ -3673,6 +3674,7 @@ function paintBody(o, w) {
   o.ctx.putImageData(img, 0, 0);
   o.tex.needsUpdate = true;
   o.mesh.material.emissive.set(hot > 0.3 ? ember : '#000000'); o.mesh.material.emissiveIntensity = hot * 0.25;
+  return true;
 }
 
 function sysBodyPos(id, t, out) {
@@ -3685,7 +3687,7 @@ function sysBodyPos(id, t, out) {
   const a = o.ph + t * 0.035 / Math.sqrt(b.period), r = SYS_R(b.au);
   return out.set(Math.cos(a) * r, 0, Math.sin(a) * r);
 }
-const _sv = new THREE.Vector3(), _sw = new THREE.Vector3();
+const _sv = new THREE.Vector3(), _sw = new THREE.Vector3(), _Z = new THREE.Vector3(0, 0, 1);
 const sysWhere = (id, t, out) => sysBodyPos(SB[id] ? id : 'earth', t, out);
 
 function sysReset() {
@@ -3721,13 +3723,14 @@ function animateSystem(dt, t) {
   S.dyson.rotation.y = t * 0.05;
   S.dyson.geometry.setDrawRange(0, Math.round(w.space.dyson * 1500));
   // bodies, their looks, their lights and their labels
-  const cvs = renderer.domElement, half = { x: innerWidth / 2, y: innerHeight / 2 };
+  const half = { x: innerWidth / 2, y: innerHeight / 2 };
+  let painted = 0;
   for (const id in S.bodies) {
     const o = S.bodies[id];
     sysBodyPos(id, t, o.pos);
     if (id === 'orbit') { sysBodyPos('earth', t, o.mesh.position); }
     else { o.mesh.position.copy(o.pos); o.mesh.rotation.y = t * (o.b.parent ? 0.1 : 0.15); }
-    if (o.cv && (S.paintTick ?? 0) <= 0) paintBody(o, w);
+    if (o.cv && (S.paintTick ?? 0) <= 0 && painted < 2 && paintBody(o, w)) painted++;
     const c = BODY[id] ? solCol(w, id) : null, f = c ? facOf(w, c.fac) : null;
     if (o.lights) {
       const n = c ? Math.min(160, Math.round(Math.max(0, Math.log10(c.pop + 1) - 2.5) * 30)) : 0;
@@ -3741,13 +3744,15 @@ function animateSystem(dt, t) {
     if (id === 'earth') o.mesh.material.color.setScalar(w.planetDead ? 0.35 : 1);
     if (o.lab) {
       _sv.copy(o.pos).project(camera);
-      const vis = _sv.z < 1 && Math.abs(_sv.x) < 1.1 && Math.abs(_sv.y) < 1.1 && (BODY[id] ? !!c || id === 'mars' : true) && (!o.b.parent || dist < 22 || V.sysFollow === id || V.sysFollow === o.b.parent);
-      o.lab.style.display = vis ? '' : 'none';
+      const vis = _sv.z < 1 && Math.abs(_sv.x) < 1.1 && Math.abs(_sv.y) < 1.1 && (BODY[id] ? !!c || id === 'mars' : true) && (!o.b.parent || dist < 22 || V.sysFollow === id || V.sysFollow === o.b.parent) && !(V.sysFollow === id && dist < 4);
+      if (o.lab._vis !== vis) { o.lab._vis = vis; o.lab.style.display = vis ? '' : 'none'; }
       if (vis) {
-        o.lab.style.transform = `translate(${Math.round(half.x + _sv.x * half.x + 8)}px, ${Math.round(half.y - _sv.y * half.y - 8)}px)`;
+        const tr = `translate(${Math.round(half.x + _sv.x * half.x + 8)}px, ${Math.round(half.y - _sv.y * half.y - 8)}px)`;
+        if (o.lab._tr !== tr) { o.lab._tr = tr; o.lab.style.transform = tr; }
         if (id === 'earth') {
           const ep = earthPop(w);
-          o.lab.innerHTML = `Earth <span class="dim">${w.planetDead ? 'dead' : ep < 50 ? (w.pols.some(p => p.gov === 'machine') ? 'machines' : 'empty') : fmtShort(ep)}</span>`;
+          const html = `Earth <span class="dim">${w.planetDead ? 'dead' : ep < 50 ? (w.pols.some(p => p.gov === 'machine') ? 'machines' : 'empty') : fmtShort(ep)}</span>`;
+          if (o.lab._h !== html) { o.lab.innerHTML = html; o.lab._h = html; }
         } else if (BODY[id]) {
           const html = c ? `<span class="dot" style="background:${css(facColor(f))}"></span>${SYS_NAME(id)} <span class="dim">${fmtShort(c.pop)}${c.terra > 0.02 ? ` · ${Math.round(c.terra * 100)}% green` : ''}</span>${c.block > w.year ? ' <span class="bad">blockaded</span>' : ''}${isMachine(f) ? ' <span class="fut">machine</span>' : ''}` : `<span class="dim">${SYS_NAME(id)}</span>`;
           if (o.lab._h !== html) { o.lab.innerHTML = html; o.lab._h = html; }
@@ -3775,8 +3780,8 @@ function animateSystem(dt, t) {
     for (let i = 0; i < n && k < 480; i++, k++) {
       const a = t * (F.moving ? 0 : 0.25) + i / n * Math.PI * 2 + f.id, rr = F.moving ? 0.12 + (i % 5) * 0.05 : bsz + 0.35 + (i % 3) * 0.08;
       _v.set(Math.cos(a) * rr, ((i % 4) - 1.5) * 0.05, Math.sin(a) * rr).add(F.pos);
-      if (F.moving && dir.lengthSq() > 1e-8) _q.setFromUnitVectors(new THREE.Vector3(0, 0, 1), dir.normalize());
-      else _q.setFromUnitVectors(new THREE.Vector3(0, 0, 1), _sv.set(-Math.sin(a), 0, Math.cos(a)));
+      if (F.moving && dir.lengthSq() > 1e-8) _q.setFromUnitVectors(_Z, dir.normalize());
+      else _q.setFromUnitVectors(_Z, _sv.set(-Math.sin(a), 0, Math.cos(a)));
       _s3.setScalar(1);
       S.fleetMesh.setMatrixAt(k, _m4.compose(_v, _q, _s3));
       S.fleetMesh.setColorAt(k, colr);
@@ -3859,7 +3864,7 @@ function updateColony() {
   const w = world, c = solCol(w, V.sysFollow) ?? w.sol.cols.filter(x => x.body === V.sysFollow).sort((a, b) => b.founded - a.founded)[0];
   if (!c) { $('nation-head').innerHTML = `<div class="nt">${esc(SYS_NAME(V.sysFollow))}</div><div class="sub dim">No one lives here yet</div>`; $('nation-body').innerHTML = ''; clearCanvas($('ncv')); return; }
   const b = BODY[c.body], f = facOf(w, c.fac), T = bodyTemp(w, c.body);
-  const H = [`<div class="row"><span class="nt"><span class="dot" style="background:${css(facColor(f))}"></span>${esc(ucf(b.name))}</span><span class="dim sub">click space to let go</span></div>`];
+  const H = [`<div class="row"><span class="nt"><span class="dot" style="background:${css(facColor(f))}"></span>${esc(ucf(b.name))}</span><span class="dim sub">scroll to zoom · click space to let go</span></div>`];
   H.push(`<div class="sub dim">${f ? esc(ucf(facName(w, f))) : ''} · ${SOL_GOV[f?.kind === 'earth' ? 'earth' : f?.gov]?.name ?? ''}${c.folk ? ` · <span class="warn">the ${c.folk}</span>` : ''}</div>`);
   if (c.lost) H.push(`<div class="bad">Lost in year ${c.lost.toLocaleString()}</div>`);
   $('nation-head').innerHTML = H.join('');
@@ -3897,12 +3902,24 @@ function drawSpark(cv, ph, color, head, right) {
   g.font = '10px ui-monospace, monospace'; g.fillStyle = GRAPH_DIM();
   g.fillText(head, 1, 9); g.textAlign = 'right'; g.fillText(right, Wc - 1, 9); g.textAlign = 'left';
 }
+// the world under a screen point: an exact hit, or else the nearest one drawn within 36 px
+function sysBodyAt(x, y) {
+  pointer.set(x / innerWidth * 2 - 1, -(y / innerHeight) * 2 + 1);
+  for (let o = pick(V.sys.pick)?.object; o; o = o.parent) if (o.userData.body) return o.userData.body;
+  let best = null, bd = 36 * 36;
+  for (const id in V.sys.bodies) {
+    if (BODY[id] && !solCol(world, id) && id !== 'mars') continue;
+    _sv.copy(V.sys.bodies[id].pos).project(camera);
+    if (_sv.z > 1) continue;
+    const dx = (_sv.x + 1) / 2 * innerWidth - x, dy = (1 - _sv.y) / 2 * innerHeight - y, d = dx * dx + dy * dy;
+    if (d < bd) { bd = d; best = id; }
+  }
+  return best;
+}
 function sysTipHTML() {
   if (!V.mouse) return null;
-  pointer.set(V.mouse.x / innerWidth * 2 - 1, -(V.mouse.y / innerHeight) * 2 + 1);
-  const hit = pick(V.sys.pick);
-  if (!hit) return null;
-  const id = hit.object.userData.body, w = world;
+  const id = sysBodyAt(V.mouse.x, V.mouse.y), w = world;
+  if (!id) return null;
   if (id === 'earth') return `<b>Earth</b><div class="dim">${fmtPop(earthPop(w))} people · click to go back to Earth</div>`;
   if (!BODY[id]) return `<b>${SYS_NAME(id)}</b>`;
   const c = solCol(w, id), f = c ? facOf(w, c.fac) : null, T = bodyTemp(w, id);
@@ -4443,7 +4460,7 @@ function finishWorld() {
 
 // ---------------------------------------------------------------- frame hooks
 function resized() {}
-const zoomLim = () => V.sysOn ? [3, 90] : [1.45, 9];
+const zoomLim = () => V.sysOn ? [V.sysFollow ? Math.max(0.25, (SB[V.sysFollow]?.size ?? 0.2) * 2.6) : 2.5, 90] : [1.45, 9];
 
 function reset() {
   // On the title screen the world shown behind it is the one Space starts; after a world ends, a new one rolls.
@@ -4522,12 +4539,12 @@ function draw(dt) {
   const live = state === 'playing' || state === 'paused';
   if (V.click && V.sysOn) {
     pointer.set(V.click.x / innerWidth * 2 - 1, -(V.click.y / innerHeight) * 2 + 1);
-    const hit = pick(V.sys.pick), id = hit?.object.userData.body;
+    const id = sysBodyAt(V.click.x, V.click.y);
     V.click = null;
     if (live) {
       if (id === 'earth') setSystemView(false);
-      else if (id && BODY[id]) { V.sysFollow = id; dist = Math.min(dist, 9); uiTimer = 0; sound(520, 0.12, 'triangle', 780, 0.05); }
-      else if (id) { V.sysFollow = null; uiTimer = 0; }
+      else if (id && BODY[id]) { V.sysFollow = id; dist = clamp(Math.min(dist, (SB[id].size ?? 0.2) * 14 + 1), ...zoomLim()); uiTimer = 0; sound(520, 0.12, 'triangle', 780, 0.05); }
+      else if (id) { V.sysFollow = id; dist = clamp(Math.min(dist, SB[id].size * 8 + 2), ...zoomLim()); uiTimer = 0; }
       else { V.sysFollow = null; uiTimer = 0; }
     }
   }
@@ -4568,8 +4585,8 @@ function draw(dt) {
   if (state === 'playing') consumeEvents();
   soundGap -= dt;
   paintTimer -= dt; lightTimer -= dt;
-  if (paintTimer <= 0 || V.dirty) { paintTimer = 0.8; V.dirty = false; paintDay(); }
-  if (lightTimer <= 0) { lightTimer = 1.2; paintLights(); }
+  if (paintTimer <= 0 || V.dirty) { paintTimer = V.sysOn ? 3 : 0.8; V.dirty = false; paintDay(); }
+  if (lightTimer <= 0 && !V.sysOn) { lightTimer = 1.2; paintLights(); }
   uiTimer -= dt;
   if (uiTimer <= 0) { uiTimer = 0.25; updateUI(); }
   bannerTimer -= dt;
@@ -4608,7 +4625,7 @@ function screenInput(code) {
 // first load: pick up a saved world, or roll a new one to show behind the title
 speedIdx = clamp(saved.get('speed', 0), 0, 3);
 function initialWorld() {
-  if (launchParam('debug')) window.ER = { V, get world() { return world; }, setSystemView, get cam() { return { yaw, pitch, dist }; }, set dist(v) { dist = v; } };
+  if (launchParam('debug')) window.ER = { V, get world() { return world; }, setSystemView, screenOf: id => { const v = V.sys.bodies[id].pos.clone().project(camera); return [Math.round((v.x + 1) / 2 * innerWidth), Math.round((1 - v.y) / 2 * innerHeight)]; }, get cam() { return { yaw, pitch, dist }; }, set dist(v) { dist = v; } };
   if (LIVE) return liveJoin();
   world = loadWorld();
   if (!world) freshWorld(); else pristine = true;
