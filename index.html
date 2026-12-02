@@ -619,8 +619,19 @@ const GOV_TITLE = {
   band: n => `the ${n} peoples`, chiefdom: n => `the ${n} chiefdoms`, kingdom: n => `the Kingdom of ${n}`, league: n => `the ${n} League`,
   empire: n => `the ${n} Empire`, republic: n => `the Republic of ${n}`, democracy: n => `the ${n} Commonwealth`, autocracy: n => `the ${n} State`,
   federation: n => `the ${n} Federation`, world: () => 'United Earth', concord: () => 'the Concord', machine: () => 'the Machine',
+  // after the Last War, in the Age of Ashes
+  warband: n => `the ${n} Warband`, enclave: n => `the ${n} Enclave`, compact: n => `the ${n} Compact`,
 };
-const GOV_RESEARCH = { band: 0.7, chiefdom: 0.85, kingdom: 1, league: 1.2, empire: 1, republic: 1.2, democracy: 1.3, autocracy: 0.95, federation: 1.3, world: 1.4, concord: 2, machine: 3 };
+const GOV_RESEARCH = { band: 0.7, chiefdom: 0.85, kingdom: 1, league: 1.2, empire: 1, republic: 1.2, democracy: 1.3, autocracy: 0.95, federation: 1.3, world: 1.4, concord: 2, machine: 3,
+  warband: 0.8, enclave: 1.6, compact: 1.15 };
+// Peoples changed by the fallout of the Last War. Each is born in the poisoned land and passes its change on.
+const STRAINS = {
+  ash: { name: 'Ashborn', desc: 'their bodies shrug off radiation, so they can live where no one else can' },
+  pale: { name: 'Pale', desc: 'big-eyed and cold-blooded, they see in the dark and thrive in the long winter' },
+  thorn: { name: 'Thornhides', desc: 'thick-skinned, fierce and quick to breed' },
+  lucid: { name: 'Lucid', desc: 'strange, quick minds that dream in numbers' },
+};
+const STRAIN_KEYS = Object.keys(STRAINS);
 
 // ---------------------------------------------------------------- a world
 function makeWorld(E, seed) {
@@ -694,7 +705,7 @@ function log(w, text, kind = 'info', cell = null) {
 // ---------------------------------------------------------------- land and food
 function cellTemp(w, i) {
   const E = w.E, c = w.clim;
-  return E.temp[i] + c.dT * (1 + Math.abs(E.lat[i]) / 60) - c.winter * 9 - c.sun * 45;
+  return E.temp[i] + c.dT * (1 + Math.abs(E.lat[i]) / 60) - c.winter * (w.strainAt?.[i] === 2 ? 4 : 9) - c.sun * 45;
 }
 function cellWet(w, i) {
   const E = w.E, t = cellTemp(w, i);
@@ -708,6 +719,7 @@ function bio(w, i) {
   const t = cellTemp(w, i);
   let b = clamp((t + 9) / 22, 0, 1) * (0.1 + 0.9 * cellWet(w, i)) * (t > 31 ? 0.8 : 1);
   if (w.toxic[i]) b *= 0.05;
+  if (w.strainAt?.[i] === 1) return b * (1 - w.rad[i] * 0.1) * (1 - w.fallout[i] * 0.1);   // the Ashborn
   return b * (1 - w.rad[i]) * (1 - w.fallout[i] * 0.8);
 }
 const forageK = (w, i) => 9000 * bio(w, i) * (1 + 0.4 * w.E.coast[i] + 0.3 * w.E.river[i]) * (w.E.temp[i] > 22 && w.E.wet[i] > 0.62 ? 0.6 : 1);
@@ -719,6 +731,7 @@ function farmSuit(w, i, p) {
   if (w.toxic[i]) s *= 0.05;
   // wet tropics: leached soils and fever hold farming back until modern medicine
   if (t > 22 && cellWet(w, i) > 0.62 && !w.E.river[i]) s *= has(p, 'antibiotics') ? 0.8 : 0.3;
+  if (p.strain === 'ash') return s * w.soil[i] * (1 - w.rad[i] * 0.1) * (1 - w.fallout[i] * 0.1);
   return s * w.soil[i] * (1 - w.rad[i]) * (1 - w.fallout[i]);
 }
 function farmMult(p) {
@@ -815,11 +828,24 @@ function census(w) {
     p.peak = Math.max(p.peak, p.pop);
     p.crisis = has(p, 'steam') ? clamp((0.3 - w.fossil) / 0.3, 0, 1) * 0.55 : 0;
   }
+  // which changed people lives in each cell (the land rules read it)
+  if (w.lastWar) {
+    const S = (w.strainAt ??= new Uint8Array(E.M));
+    S.fill(0);
+    for (const p of w.pols) if (p.strain) { const k = STRAIN_KEYS.indexOf(p.strain) + 1; for (const c of p.cells) S[c] = k; }
+  }
 }
 
 function govOf(w, p) {
   if (p.gov === 'machine' || p.gov === 'world' || p.gov === 'concord') return p.gov;
   const g = p.genes;
+  // the Age of Ashes: shelter enclaves, warlords and caravan towns rise from the ruins
+  const ashes = w.lastWar?.fate === 'rebuild' && !w.lastWar.over;
+  if (ashes && p.enclave) return 'enclave';
+  if (ashes && has(p, 'writing') && !has(p, 'electricity')) {
+    if (g.aggr > 0.55 || p.strain === 'thorn') return 'warband';
+    if (has(p, 'currency') && g.open > 0.45) return 'compact';
+  }
   if (!has(p, 'agri')) return 'band';
   if (!has(p, 'writing')) return 'chiefdom';
   if (p.union && has(p, 'printing')) return 'federation';
@@ -857,6 +883,7 @@ function worldStep(w) {
   figureStep(w, dt);
   collapseStep(w, dt);
   if (w.step % 10 === 0) { darkStep(w); routeStep(w); }
+  nuclearAge(w, dt);
   record(w, dt);
 }
 
@@ -883,7 +910,7 @@ function climateStep(w, dt) {
   // the seas follow the heat, slowly
   const seaTarget = Math.max(0, c.dT - 0.6) * 18 + (c.seaExtra ?? 0);
   c.sea += (seaTarget - c.sea) * Math.min(1, (w.great?.type === 'deluge' ? 0.05 : 0.004) * dt);
-  if (c.longWinter > 0.02) { c.winter = Math.max(c.winter, c.longWinter); c.longWinter *= Math.pow(0.9, dt); }
+  if (c.longWinter > 0.02) { c.winter = Math.max(c.winter, c.longWinter); c.longWinter *= Math.pow(c.lwDecay ?? 0.9, dt); }
   if (c.iceAge && w.year > c.iceAgeEnd) { c.iceAge *= 0.97; if (Math.abs(c.iceAge) < 0.05) c.iceAge = 0; }
   if (w.step % 5 === 0) floodCoasts(w);
   if (w.droughtFade) for (const i of w.E.lands) if (w.drought[i] > 0) w.drought[i] = Math.max(0, w.drought[i] - dt * w.droughtFade[i]);
@@ -915,7 +942,7 @@ function people(w, dt) {
   const E = w.E;
   const pk = new Map();
   for (const p of w.pols) {
-    let r = 0.004;
+    let r = p.strain === 'thorn' ? 0.01 : 0.004;
     if (has(p, 'medicine')) r += 0.001; if (has(p, 'sanitation')) r += 0.008; if (has(p, 'vaccines')) r += 0.004; if (has(p, 'antibiotics')) r += 0.006;
     const fam = has(p, 'family') ? (has(p, 'longevity') ? 0.75 : 0.7) : 1;
     const turmoil = (w.ai?.outcome === 'takeover' ? 0.985 : 1);
@@ -993,7 +1020,7 @@ function polityStep(w, p, dt) {
   p.threat *= Math.pow(0.95, dt);
   const gdppc = p.gdp / (p.pop + 1);
   const boost = w.ai?.outcome === 'partner' ? 4 : w.ai?.outcome === 'steward' || w.ai?.outcome === 'takeover' ? 3 : w.ai?.outcome === 'contained' ? 1.6 : 1;
-  const I = 0.012 * Math.sqrt(p.pop) * literacy(p) * Math.pow(gdppc, 0.4) * (GOV_RESEARCH[p.gov] ?? 1) * (0.55 + g.curio) * (1 + 0.08 * Math.min(8, p.contacts.length)) * boost * p.stab;
+  const I = 0.012 * Math.sqrt(p.pop) * literacy(p) * Math.pow(gdppc, 0.4) * (GOV_RESEARCH[p.gov] ?? 1) * (0.55 + g.curio) * (1 + 0.08 * Math.min(8, p.contacts.length)) * boost * p.stab * (p.strain === 'lucid' ? 1.6 : 1);
   const sedentary = has(p, "agri");
   for (const t of TECHS) {
     if (p.techs.has(t.id) || !t.req.every(r => p.techs.has(r))) continue;
@@ -1001,7 +1028,7 @@ function polityStep(w, p, dt) {
     if ((t.id === 'agi' || t.id === 'neural' || t.id === 'upload') && w.aiBan > w.year) continue;
     // learn it from a neighbour who knows it
     let near = 0;
-    for (const [q, s] of p.contacts) if (q.techs.has(t.id)) {
+    for (const [q, s] of p.contacts) if (q.techs.has(t.id) && !(q.enclave && !p.enclave)) {   // enclaves hoard what they know
       let f = s;
       if (AGRI_TECHS.has(t.id)) f *= Math.abs(w.E.lat[q.cap] - w.E.lat[p.cap]) < 16 ? 1 : 0.15;   // crops travel east-west, not north-south
       near += f;
@@ -1154,7 +1181,7 @@ function firstContact(w, a, b) {
 
 // ---------------------------------------------------------------- war, conquest, splits
 const heroic = (w, p, kind) => p.hero && p.hero.kind === kind && p.hero.until > w.year;
-function strength(w, p) { return p.army * (p.gov === 'empire' ? 1.15 : 1) * (0.5 + p.stab * 0.5) * (heroic(w, p, 'conqueror') ? 1.8 : 1); }
+function strength(w, p) { return p.army * (p.gov === 'empire' ? 1.15 : 1) * (0.5 + p.stab * 0.5) * (heroic(w, p, 'conqueror') ? 1.8 : 1) * (p.strain === 'thorn' ? 1.4 : 1); }
 function warStep(w, dt) {
   const unity = w.ai?.outcome === 'partner' || w.ai?.outcome === 'steward' || w.ai?.outcome === 'takeover';
   // declare
@@ -1178,11 +1205,14 @@ function warStep(w, dt) {
       if (p.creed && p.creed === q.creed) want *= 0.5;
       if (faithOf(w, p.creed)?.kind === 4) want *= 1.4;
       if (heroic(w, p, 'conqueror')) want *= 3;
+      const purge = (p.strain ?? '') !== (q.strain ?? '');      // the changed and the unchanged distrust each other
+      if (purge) want *= 1.6;
       if (!chance(want, dt)) continue;
       w.wars.push({ a: p.id, b: q.id, start: w.year, sea: s < 0.4 });
       w.stats.wars++;
       q.threat = Math.min(2, q.threat + 0.6);
-      if (q.gov !== 'band' && p.pop + q.pop > (worldEra(w) >= 6 ? 4e7 : 6e6)) log(w, `${holy ? 'Holy war' : 'War'}: ${title(p)} attacks ${title(q)}${holy ? ` in the name of ${fp.name}` : ''}`, 'war', q.cap);
+      if (purge && w.lastWar && q.gov !== 'band' && p.pop + q.pop > 2e5) log(w, `War: ${title(p)} marches against ${q.strain ? `the ${STRAINS[q.strain].name} of ${title(q)}` : `${title(q)}, sworn to wipe out the ${STRAINS[p.strain].name}`}`, 'war', q.cap);
+      else if (q.gov !== 'band' && p.pop + q.pop > (worldEra(w) >= 6 && !w.lastWar ? 4e7 : 6e6)) log(w, `${holy ? 'Holy war' : 'War'}: ${title(p)} attacks ${title(q)}${holy ? ` in the name of ${fp.name}` : ''}`, 'war', q.cap);
     }
   }
   // fight
@@ -1247,6 +1277,9 @@ function conquerCapital(w, att, def, ratio) {
 }
 
 function nuclearWar(w, a, b) {
+  // with other arsenals watching, a "limited" exchange may not stay limited
+  const powers = nuclearPowers(w);
+  if (!w.lastWar && powers.length >= 3 && powers.reduce((s, p) => s + p.nukes, 0) >= LASTWAR.arsenal && rnd() < LASTWAR.escalate) { lastWar(w, powers, a, b, 'escalation'); return; }
   const arsenal = a.nukes + b.nukes;
   let killed = 0;
   for (const p of [a, b]) {
@@ -1294,7 +1327,7 @@ function splits(w, dt) {
     const g = mutate(p.genes);
     if (p.stab < 0.3) g.auth = clamp(g.auth + (rnd() < 0.5 ? -0.2 : 0.2), 0.05, 0.95);
     const n = newPolity(w, seed, g, p.techs);
-    n.cells = [...take]; n.gov = p.gov; n.stab = 0.7; n.faith = p.faith; n.creed = p.creed;
+    n.cells = [...take]; n.gov = p.gov; n.stab = 0.7; n.faith = p.faith; n.creed = p.creed; if (p.strain) n.strain = p.strain;
     for (const c of take) w.owner[c] = n.id;
     let pop = 0; for (const c of take) pop += w.pop[c];
     w.stats.collapses += p.gov !== 'band' ? 1 : 0;
@@ -1934,7 +1967,7 @@ function aiStep(w, dt) {
   }
   ai.cap *= Math.pow(1.01, dt);
   if (ai.outcome === 'contained' && chance(0.004, dt)) {
-    if (rnd() < 0.5) { ai.outcome = 'revolt'; log(w, 'The boxed superintelligence slips its leash. THE MACHINE WAR begins', 'doom'); machineRising(w, w.pols.filter(p => has(p, 'agi'))); }
+    if (rnd() < 0.5 && w.pols.some(p => has(p, 'agi'))) { ai.outcome = 'revolt'; log(w, 'The boxed superintelligence slips its leash. THE MACHINE WAR begins', 'doom'); machineRising(w, w.pols.filter(p => has(p, 'agi'))); }
     else { ai.outcome = 'partner'; log(w, 'After decades of testing, the boxed superintelligence is trusted and set free to help', 'future'); closeThreat(w, 'ai', true, 'Kept in a box and tested for decades, then trusted and set free to help'); }
   }
   if (ai.outcome === 'partner' && !ai.merged && w.year - ai.at > 60 && has(w.pols[0] ?? { techs: new Set() }, 'neural') && chance(0.01, dt)) {
@@ -2005,6 +2038,209 @@ function machineWar(w, dt) {
   }
 }
 
+// ---------------------------------------------------------------- the Last War
+// With two or more nuclear powers, standoffs come again and again, and most end with both sides stepping
+// back. One that does not becomes the Last War: every arsenal fires at once. Then the world goes one of
+// two ways. Either the winter never lifts and no one is left, or survivors crawl out into the ash and a
+// new world grows from it: shelter enclaves that kept the old knowledge, warlords, caravan towns, and
+// peoples changed by the fallout.
+const LASTWAR = { crisis: 0.01, spark: 0.015, escalate: 0.4, arsenal: 400 };   // an all-out war needs this many warheads in all
+const nuclearPowers = w => w.pols.filter(p => p.nukes > 10 && p.gov !== 'machine' && p.gov !== 'world' && p.gov !== 'concord');
+function nuclearAge(w, dt) {
+  if (w.lastWar) { lastWarStep(w, dt); return; }
+  if (['partner', 'steward', 'takeover', 'revolt'].includes(w.ai?.outcome)) return;
+  const powers = nuclearPowers(w);
+  if (powers.length < 2) return;
+  const isPow = id => powers.some(p => p.id === id);
+  const hotWars = w.wars.filter(x => isPow(x.a) && isPow(x.b));
+  if (!chance(LASTWAR.crisis * Math.min(3, powers.length - 1) * (1 + Math.min(2, hotWars.length)), dt)) return;
+  // who faces whom: rivals already at war, else the most aggressive power and a neighbour or rival
+  let a, b;
+  if (hotWars.length) { const x = hotWars[Math.floor(rnd() * hotWars.length)]; a = polOf(w, x.a); b = polOf(w, x.b); }
+  else {
+    a = pickW(powers, p => p.genes.aggr);
+    const near = powers.filter(q => q !== a && a.contacts.some(([o]) => o === q));
+    const pool = near.length ? near : powers.filter(q => q !== a);
+    b = pool[Math.floor(rnd() * pool.length)];
+  }
+  const avg = k => (a.genes[k] + b.genes[k]) / 2;
+  const rivals = a.creed && b.creed && a.creed !== b.creed ? 1.4 : 1;
+  const hot = avg('aggr') * (1 - avg('caution')) * 4 * rivals * (powers.length >= 3 ? 1.3 : 1) * (hotWars.length ? 1.5 : 1);
+  const armed = powers.reduce((s, p) => s + p.nukes, 0) >= LASTWAR.arsenal;
+  if (rnd() < LASTWAR.spark * hot && armed) { lastWar(w, powers, a, b, hotWars.length ? 'war' : 'standoff'); return; }
+  const days = 3 + Math.floor(rnd() * 18);
+  log(w, `A nuclear standoff between ${title(a)} and ${title(b)}. For ${days} days the world holds its breath, then ${avg('caution') > 0.5 ? 'cooler heads prevail' : 'both sides step back from the brink'}`, 'bad', a.cap);
+  if (openThreat(w, 'nukes')) act(w, 'nukes', `${title(a)} and ${title(b)} come to the brink and step back`);
+  for (const p of powers) p.genes.caution = clamp(p.genes.caution + 0.03, 0.05, 0.95);
+  w.stats.crises = (w.stats.crises ?? 0) + 1;
+}
+
+function lastWar(w, powers, a, b, how) {
+  const E = w.E, c = w.clim, before = landPop(w), off = offWorld(w);
+  const arsenal = powers.reduce((s, p) => s + p.nukes, 0);
+  // the cautious and the rich dug deep shelters while there was time
+  const shelters = [];
+  const diggers = w.pols.filter(p => p.gov !== 'machine' && p.pop > 3e6 && (has(p, 'arcology') || (has(p, 'computers') && p.genes.caution > 0.55)))
+    .sort((x, y) => y.pop * y.genes.caution - x.pop * x.genes.caution).slice(0, 3);
+  for (const p of diggers) {
+    shelters.push({ name: p.name, from: title(p), cell: p.cap, people: Math.round(Math.min(4e6, p.pop * (has(p, 'arcology') ? 0.04 : 0.003))),
+      techs: [...p.techs].filter(id => TECH[id].era <= 10), open: w.year + 25 + Math.round(rnd() * 55), genes: { ...p.genes }, faith: p.faith, creed: p.creed });
+  }
+  // every arsenal fires: at the other powers first, then at anyone big enough to pick up the pieces
+  const hit = new Set(), big = w.pols.filter(q => q.gov !== 'machine' && !powers.includes(q)).sort((x, y) => y.pop - x.pop).slice(0, 10);
+  for (const p of powers) {
+    const pool = [];
+    for (const q of powers) if (q !== p) pool.push(...q.cells);
+    for (const q of big) if (rnd() < 0.5) pool.push(...q.cells);
+    pool.sort((x, y) => w.pop[y] - w.pop[x]);
+    let k = 0;
+    const n = Math.min(90, 6 + Math.floor(p.nukes / 30));
+    for (const cc of pool) { if (k >= n) break; if (!hit.has(cc)) { hit.add(cc); k++; } }
+  }
+  let killed = 0, shown = 0;
+  for (const cc of hit) {
+    const d = w.pop[cc] * (0.75 + rnd() * 0.22);
+    w.pop[cc] -= d; killed += d;
+    w.rad[cc] = Math.min(0.95, w.rad[cc] + 0.7); w.fallout[cc] = 1; w.forest[cc] *= 0.3;
+    for (const j of E.nb[cc]) if (E.land[j]) { w.rad[j] = Math.min(0.9, w.rad[j] + 0.25); w.fallout[j] = Math.max(w.fallout[j], 0.8); }
+    if (shown++ < 36) w.events.push({ type: 'nuke', cell: cc });
+  }
+  for (const i of E.lands) w.fallout[i] = Math.max(w.fallout[i], E.lat[i] > 15 ? 0.45 : 0.2);
+  w.stats.deaths.nuclear += killed;
+  // what decides it: how many bombs, who had shelters, and whether anyone lives off-world
+  const pEnd = clamp(0.3 + arsenal / 20000 - shelters.length * 0.05 - (off > 1e4 ? 0.1 : 0), 0.15, 0.65);
+  const fate = rnd() < pEnd ? 'extinct' : 'rebuild';
+  c.winter = 1.6; c.longWinter = 1.6; c.lwDecay = fate === 'extinct' ? 1 : 0.97;
+  // the old world ends: cities, grids, factories, governments
+  for (const p of w.pols) {
+    if (p.gov === 'machine') continue;
+    const keep = new Set();
+    for (const t of TECHS) if (p.techs.has(t.id) && t.req.every(r => keep.has(r)) && (t.era <= 5 || (t.era === 6 && rnd() < 0.15))) keep.add(t.id);
+    p.techs = keep;
+    p.nukes = 0; p.stab = 0.08; p.fed = 0.3; p.clean = 0; p.library = false; p.hero = null; p.union = 0;
+    p.ruin = w.year + 100 + Math.round(rnd() * 120);
+  }
+  const held = new Set();
+  for (const p of w.pols) for (const id of p.techs) held.add(id);
+  for (const id of w.known) if (!held.has(id) && !w.lost.has(id)) w.lost.set(id, w.year);
+  w.wars = w.wars.filter(x => x.machine); w.accord = false; w.routes = []; w.routeVer++;
+  if (w.ai && (!w.ai.outcome || w.ai.outcome === 'contained')) { closeThreat(w, 'ai', false, 'The Last War ended the race: every lab and every data centre burned'); w.ai = null; }
+  w.lastWar = { year: w.year, fate, how, a: title(a), b: title(b), powers: powers.length, arsenal: Math.round(arsenal), killed, before, low: before, shelters, stage: 0, strains: [], over: false };
+  w.dirty = true;
+  // the record
+  const why = how === 'escalation' ? `${title(a)} and ${title(b)} fired first, and the others answered` : how === 'war' ? `${title(a)} and ${title(b)} were already at war when a standoff went wrong` : `a standoff between ${title(a)} and ${title(b)} went wrong`;
+  closeThreat(w, 'nukes', false, `Deterrence failed for good: ${why}. ${powers.length} arsenals, about ${fmtN(arsenal)} warheads, fired at once`);
+  const T = threat(w, 'lastwar', 'The Last War', { popStart: before });
+  spotted(w, 'lastwar', `${powers.length} nuclear powers empty their arsenals in a single day`);
+  if (shelters.length) act(w, 'lastwar', `${shelters.length} deep shelter${shelters.length > 1 ? 's' : ''} seal shut with ${fmtN(shelters.reduce((s, x) => s + x.people, 0))} people inside`);
+  w.stats.catastrophes.push({ year: w.year, name: 'The Last War' });
+  w.events.unshift({ type: 'lastwar' });
+  log(w, `THE LAST WAR. ${upper1(why)}, and ${powers.length} arsenals fire at once. ${fmtN(killed)} die in the first hours`, 'doom', a.cap);
+  log(w, 'Burning cities fill the sky with soot. The sun goes dark and the summers fail: a nuclear winter begins', 'doom');
+  if (shelters.length) log(w, `Under ${[...new Set(shelters.map(s => regionOf(w, s.cell)))].slice(0, 3).join(', ')}, the doors of ${shelters.length} deep shelter${shelters.length > 1 ? 's' : ''} seal shut`, 'info');
+  for (const p of w.pols) p.genes.caution = clamp(p.genes.caution + 0.25, 0.05, 0.95);
+  return T;
+}
+
+function lastWarStep(w, dt) {
+  const L = w.lastWar, E = w.E, pop = landPop(w), yrs = w.year - L.year;
+  L.low = Math.min(L.low, pop);
+  if (L.over) return;
+  if (L.fate === 'extinct') {
+    // the sky never clears: the harvests fail year after year until no one is left
+    const f = Math.exp(-0.11 * dt);
+    for (const i of E.lands) if (w.pop[i] > 0) {
+      w.stats.deaths.nuclear += w.pop[i] * (1 - f); w.pop[i] *= f;
+      if (w.pop[i] < 20) { w.pop[i] = 0; w.owner[i] = -1; w.dirty = true; }
+    }
+    if (L.stage === 0 && yrs >= 6) { L.stage = 1; log(w, 'The soot does not thin. Harvests fail everywhere, and the great cities fall silent', 'doom'); act(w, 'lastwar', 'The winter does not lift'); }
+    if (L.stage === 1 && pop < 1e7) { L.stage = 2; log(w, 'Fewer than ten million people are left, starving and sick in the cold', 'doom'); }
+    if (L.stage === 2 && pop < 1e5) {
+      L.stage = 3;
+      const last = E.lands.reduce((b, i) => w.pop[i] > w.pop[b] ? i : b, E.lands[0]);
+      log(w, `The last villages cling on in ${regionOf(w, last)}`, 'doom', last);
+    }
+    for (const s of L.shelters) if (!s.done && w.year >= s.open) {
+      s.done = true;
+      log(w, `The doors of the shelter under ${regionOf(w, s.cell)} open onto a dead, frozen world. Its people do not last another winter`, 'doom', s.cell);
+    }
+    if (pop < 50) {
+      L.over = true;
+      const off = offWorld(w);
+      closeThreat(w, 'lastwar', false, `No one on Earth survived. ${upper1(L.how === 'escalation' ? 'a limited nuclear war escalated' : L.how === 'war' ? 'a war between nuclear powers went nuclear' : 'a standoff went wrong')}, ${L.powers} arsenals fired, and the winter never lifted${L.shelters.length ? '. Even the deep shelters could not wait it out' : ''}${off >= 50 ? `. ${fmtN(off)} people off-world are all that remain` : ''}`);
+    }
+    return;
+  }
+  // the long winter lifts, the shelters open, and the changed are born
+  if (L.stage === 0 && w.clim.winter < 0.5) {
+    L.stage = 1;
+    log(w, `The soot thins and the sun comes back, ${yrs} years after the bombs. Survivors crawl out into a grey, poisoned world`, 'era');
+    act(w, 'lastwar', `The winter lifts after ${yrs} years`);
+  }
+  for (const s of L.shelters) if (!s.done && w.year >= s.open) openShelter(w, s);
+  if (yrs > 12 && L.strains.length < 4 && chance(0.035, dt)) changedPeople(w);
+  for (const p of w.pols) if (p.enclave && chance(0.004 * (0.5 + p.genes.open), dt)) {
+    log(w, `${title(p)} opens its archives to the world. The old knowledge spreads again`, 'good', p.cap);
+    act(w, 'lastwar', `${title(p)} shares the old knowledge`);
+    p.enclave = false;
+  }
+  // rebuilt: the lights come back on across the world
+  const lit = w.pols.filter(p => !p.enclave && has(p, 'electricity'));
+  if ((L.stage >= 1 && yrs >= 80 && (lit.length >= 3 || lit.some(p => has(p, 'computers')))) || yrs > 900) {
+    L.over = true; L.rebuilt = w.year;
+    for (const p of w.pols) p.enclave = false;
+    const lost = Math.round((1 - L.low / (L.before + 1)) * 100);
+    const changed = L.strains.length ? `. The ${L.strains.map(k => STRAINS[k].name).join(', the ')} live among them now` : '';
+    log(w, `The Age of Ashes ends ${yrs} years after the Last War: the lights are back on in ${lit.length ? title(lit[0]) : 'the old lands'}${changed}`, 'era', lit[0]?.cap);
+    w.stats.catastrophes.push({ year: w.year, name: 'The world rebuilt' });
+    closeThreat(w, 'lastwar', true, `Humanity survived the Last War, barely: ${lost}% died and only ${fmtN(L.low)} were left at the worst. ${L.shelters.length ? `${L.shelters.length} deep shelter${L.shelters.length > 1 ? 's' : ''} kept the old knowledge alive. ` : 'With no shelters, every art had to be found again. '}The world was rebuilt ${yrs} years later${changed}`);
+  }
+}
+
+function openShelter(w, s) {
+  s.done = true;
+  const E = w.E, L = w.lastWar;
+  const name = w.pols.some(p => p.name === s.name) ? makeName() : s.name;
+  const n = newPolity(w, s.cell, mutate(s.genes), s.techs, name);
+  n.enclave = true; n.gov = 'enclave'; n.stab = 0.9; n.faith = s.faith; n.creed = s.creed; n.library = true;
+  const take = [s.cell], seen = new Set(take);
+  for (let h = 0; h < take.length && take.length < 6; h++) for (const j of E.nb[take[h]]) if (E.land[j] && !E.ice[j] && !w.flooded[j] && !seen.has(j) && take.length < 6) { seen.add(j); take.push(j); }
+  for (const c of take) { w.owner[c] = n.id; w.pop[c] = Math.max(w.pop[c], s.people / take.length); }
+  n.cells = take;
+  w.dirty = true;
+  log(w, `After ${w.year - L.year} years underground, the doors of the deep shelter under ${regionOf(w, s.cell)} open. ${fmtN(s.people)} people walk out carrying the old world's knowledge: ${title(n)}`, 'era', s.cell);
+  act(w, 'lastwar', `A deep shelter opens in ${regionOf(w, s.cell)}`);
+  w.events.push({ type: 'shelter', cell: s.cell });
+}
+
+// children born in the poisoned land are changed, and they band together
+function changedPeople(w) {
+  const E = w.E, L = w.lastWar;
+  const hot = E.lands.filter(i => w.rad[i] > 0.2 && !E.ice[i] && !w.flooded[i]);
+  if (!hot.length) return;
+  const c = hot[Math.floor(rnd() * hot.length)];
+  const kinds = STRAIN_KEYS.filter(k => !L.strains.includes(k));
+  const kind = pickW(kinds, k => ({ ash: 3, pale: cellTemp(w, c) < 6 ? 3 : 0.8, thorn: 2, lucid: 1 })[k]);
+  const o = w.owner[c], par = o >= 0 ? polOf(w, o) : null;
+  const g = par ? mutate(par.genes) : newGenes();
+  const tilt = { ash: { expand: 0.2 }, pale: { caution: 0.15, open: -0.1 }, thorn: { aggr: 0.3 }, lucid: { curio: 0.3 } }[kind];
+  for (const k in tilt) g[k] = clamp(g[k] + tilt[k], 0.05, 0.95);
+  const n = newPolity(w, c, g, par ? [...par.techs] : ['fire', 'tools', 'agri', 'herding', 'pottery', 'sailing']);
+  n.strain = kind; n.faith = par?.faith ?? null; n.stab = 0.7;
+  const take = [c], seen = new Set(take);
+  for (let h = 0; h < take.length && take.length < 6; h++) for (const j of E.nb[take[h]]) {
+    if (take.length >= 6 || seen.has(j) || !E.land[j] || E.ice[j] || w.flooded[j] || w.rad[j] < 0.08 || (w.owner[j] !== o && w.owner[j] >= 0)) continue;
+    seen.add(j); take.push(j);
+  }
+  for (const t of take) { w.owner[t] = n.id; w.pop[t] = Math.max(w.pop[t], 1500); }
+  n.cells = take;
+  L.strains.push(kind);
+  w.dirty = true;
+  log(w, `In the ash of ${regionOf(w, c)}, children are born changed. ${par ? `They break away from ${title(par)} as` : 'They band together as'} ${title(n)}: the ${STRAINS[kind].name}, ${STRAINS[kind].desc}`, 'era', c);
+  act(w, 'lastwar', `The ${STRAINS[kind].name} appear in ${regionOf(w, c)}`);
+  w.events.push({ type: 'mutant', cell: c });
+}
+
 // ---------------------------------------------------------------- off the planet
 function spaceStep(w, dt) {
   const s = w.space, E = w.E;
@@ -2067,6 +2303,7 @@ function record(w, dt) {
     if (h.length > 160) p.hist = h.filter((_, k) => k % 2 === 0 || k === h.length - 1);
   }
   if (w.space.colonies > 0) end(w, 'stars', 'AMONG THE STARS', `Humanity reaches another star in year ${w.year.toLocaleString()}`);
+  else if (w.lastWar?.fate === 'extinct' && pop < 50) end(w, 'lastwar', 'THE LAST WAR', off >= 50 ? `Humanity destroys itself in year ${w.year.toLocaleString()}. Only ${fmtN(off)} people off-world are left to remember Earth` : `Humanity destroys itself. The last people die in year ${w.year.toLocaleString()}, under a black sky`);
   else if (w.ai?.outcome === 'lost') end(w, 'machines', 'THE MACHINES INHERIT', `Humanity falls to its own creation in year ${w.year.toLocaleString()}`);
   else if (pop < 50 && off < 50) end(w, 'extinct', 'EXTINCT', `The last people die in year ${w.year.toLocaleString()}`);
   else if (w.planetDead && pop < 50) end(w, 'exodus', 'EXODUS', `Earth is dead, but ${fmtN(off)} people live on beyond it`);
@@ -2081,10 +2318,10 @@ function serialize(w) {
     pop: Array.from(w.pop, Math.round), owner: Array.from(w.owner), farm: r(w.farm), forest: r(w.forest), soil: r(w.soil), rad: r(w.rad), fallout: r(w.fallout),
     drought: r(w.drought), droughtFade: w.droughtFade ? Array.from(w.droughtFade) : null, toxic: Array.from(w.toxic), flooded: Array.from(w.flooded),
     pols: w.pols.map(p => ({ id: p.id, name: p.name, cap: p.cap, genes: p.genes, techs: [...p.techs], gov: p.gov, stab: p.stab, nukes: p.nukes, born: p.born, hue: p.hue, peak: p.peak, plague: p.plague, threat: p.threat, lastPop: p.lastPop, fed: p.fed, union: p.union, clean: p.clean, flags: p.flags, over: p.over, warLoss: p.warLoss,
-      faith: p.faith, creed: p.creed, hist: p.hist, events: p.events, hero: p.hero, library: p.library, routes: p.routes, ruin: p.ruin })),
+      faith: p.faith, creed: p.creed, hist: p.hist, events: p.events, hero: p.hero, library: p.library, routes: p.routes, ruin: p.ruin, strain: p.strain, enclave: p.enclave })),
     faiths: w.faiths, figures: w.figures, lost: [...w.lost], dark: w.dark, routes: w.routes, routeVer: w.routeVer,
     wars: w.wars, log: w.log.slice(0, 60), milestones: w.milestones, known: [...w.known], firstContact: [...w.firstContact], clim: w.clim, doom: w.doom, great: w.great, ai: w.ai, aiBan: w.aiBan,
-    plagues: w.plagues, space: w.space, stats: w.stats, end: w.end, todayAt: w.todayAt, planetDead: !!w.planetDead,
+    plagues: w.plagues, space: w.space, stats: w.stats, end: w.end, todayAt: w.todayAt, planetDead: !!w.planetDead, lastWar: w.lastWar ?? null,
   };
 }
 function deserialize(E, s) {
@@ -2094,7 +2331,7 @@ function deserialize(E, s) {
   F('fallout', Float32Array); F('drought', Float32Array); F('droughtFade', Float32Array); F('toxic', Uint8Array); F('flooded', Uint8Array);
   Object.assign(w, { threats: s.threats ?? [], fossil: s.fossil ?? 1, accord: !!s.accord, year: s.year, step: s.step, nextId: s.nextId, wars: s.wars, log: s.log, milestones: s.milestones, known: new Set(s.known), firstContact: new Set(s.firstContact),
     clim: s.clim, doom: s.doom, great: s.great, ai: s.ai, aiBan: s.aiBan, plagues: s.plagues, space: s.space, stats: s.stats, end: s.end, todayAt: s.todayAt, planetDead: s.planetDead,
-    faiths: s.faiths ?? [], figures: s.figures ?? [], lost: new Map(s.lost ?? []), dark: s.dark ?? null, routes: s.routes ?? [], routeVer: s.routeVer ?? 0 });
+    faiths: s.faiths ?? [], figures: s.figures ?? [], lost: new Map(s.lost ?? []), dark: s.dark ?? null, routes: s.routes ?? [], routeVer: s.routeVer ?? 0, lastWar: s.lastWar ?? null });
   w.stats.hist ??= [];
   w.pols = s.pols.map(o => ({ ...o, clean: o.clean ?? 0, flags: o.flags ?? {}, techs: new Set(o.techs), cells: [], pop: 0, gdp: 0, army: 0, hist: o.hist ?? [], events: o.events ?? [], faith: o.faith ?? null, creed: o.creed ?? null, routes: o.routes ?? 0 }));
   simSeed = s.rng >>> 0;
@@ -2674,6 +2911,9 @@ function consumeEvents() {
     else if (e.type === 'faith' && cell !== null) { const f = faithOf(w, e.id); fx(cell, f ? beliefColor(f) : PALETTE.yellow, 0.08, 2.6, true); if (soundGap <= 0) { sound(392, 0.5, 'sine', 523, 0.035); soundGap = 0.3; } }
     else if (e.type === 'figure' && cell !== null) { fx(cell, PALETTE.yellow, 0.05, 2, true); }
     else if (e.type === 'collapse' && cell !== null) { fx(cell, PALETTE.red, 0.2, 3.5, true); noise(0.7, 0.12, 600); }
+    else if (e.type === 'lastwar') { banner('THE LAST WAR', 'every arsenal fires at once'); noise(3, 0.5, 150); shake = 0.6; sound(70, 3, 'sawtooth', 35, 0.1); }
+    else if (e.type === 'shelter' && cell !== null) { fx(cell, PALETTE.cyan, 0.12, 3, true); sound(330, 0.8, 'triangle', 660, 0.05); }
+    else if (e.type === 'mutant' && cell !== null) { fx(cell, PALETTE.green, 0.14, 3, true); sound(196, 0.9, 'sine', 247, 0.05); }
     else if (e.type === 'dark') { banner('A DARK AGE', 'knowledge is lost to the whole world'); sound(165, 1.6, 'sine', 82, 0.06); }
   }
   w.events.length = 0;
@@ -2686,14 +2926,16 @@ function banner(head, sub) {
 // ---------------------------------------------------------------- panels
 const fmtPop = n => n >= 1e9 ? (n / 1e9).toFixed(2) + ' billion' : n >= 1e6 ? (n / 1e6).toFixed(1) + ' million' : n >= 1e3 ? Math.round(n / 1e3).toLocaleString() + ',000' : Math.round(n).toLocaleString();
 function bar(frac, color = 'accent') { return `<span class="bar"><span style="width:${clamp(frac, 0, 1) * 100}%;background:${PALETTE[color] ?? color}"></span></span>`; }
-const GOV_NAME = { band: 'hunter-gatherers', chiefdom: 'farming chiefdoms', kingdom: 'kingdom', league: 'league of cities', empire: 'empire', republic: 'republic', democracy: 'democracy', autocracy: 'one-party state', federation: 'federation', world: 'world government', concord: 'machine-run world', machine: 'machine intelligence' };
+const GOV_NAME = { band: 'hunter-gatherers', chiefdom: 'farming chiefdoms', kingdom: 'kingdom', league: 'league of cities', empire: 'empire', republic: 'republic', democracy: 'democracy', autocracy: 'one-party state', federation: 'federation', world: 'world government', concord: 'machine-run world', machine: 'machine intelligence',
+  warband: 'warlord band', enclave: 'shelter enclave', compact: 'caravan towns' };
+const strainTag = p => p.strain ? ` · <span class="warn">${STRAINS[p.strain].name}</span>` : '';
 
 function worldHTML() {
   const w = world, pop = earthPop(w), era = worldEra(w), off = offWorld(w);
   const diff = w.year - TODAY;
   const L = [];
   L.push(`<div class="yr">YEAR ${w.year.toLocaleString()}</div>`);
-  L.push(`<div class="sub dim">${realYear(w.year)} on our calendar · <span class="era">${ERA_NAMES[era]}</span>${w.dark ? ' · <span class="bad">a Dark Age</span>' : ''}</div>`);
+  L.push(`<div class="sub dim">${realYear(w.year)} on our calendar · <span class="era">${ERA_NAMES[era]}</span>${w.dark ? ' · <span class="bad">a Dark Age</span>' : ''}${w.lastWar && !w.lastWar.over ? ` · <span class="bad">${w.lastWar.fate === 'extinct' ? 'the endless winter' : 'the Age of Ashes'}</span>` : ''}</div>`);
   L.push(`<div class="sub dim">${speedLine()} · map: ${MAP_LABEL[mapMode]}</div>`);
   L.push(`<h4>PEOPLE</h4><div class="row"><span>On Earth</span><span><b>${fmtPop(pop)}</b></span></div>`);
   if (off > 1) L.push(`<div class="row"><span>Beyond Earth</span><span class="cy">${fmtPop(off)}</span></div>`);
@@ -2702,7 +2944,7 @@ function worldHTML() {
   L.push('<h4>GREAT POWERS</h4>');
   for (const p of [...w.pols].sort((a, b) => b.pop - a.pop).slice(0, 3)) {
     L.push(`<div class="nat"><span class="dot" style="background:${css(polColor(p))}"></span>${esc(title(p))}<b>${fmtPop(p.pop)}</b></div>`);
-    L.push(`<div class="sub dim nat" style="margin:-2px 0 3px 15px">${GOV_NAME[p.gov]} · ${regionOf(w, p.cap)}${p.nukes > 10 ? ' · <span class="bad">nuclear</span>' : ''}</div>`);
+    L.push(`<div class="sub dim nat" style="margin:-2px 0 3px 15px">${GOV_NAME[p.gov]} · ${regionOf(w, p.cap)}${p.nukes > 10 ? ' · <span class="bad">nuclear</span>' : ''}${strainTag(p)}</div>`);
   }
   const faiths = w.faiths.filter(f => !f.dead && f.pop > 0);
   if (faiths.length) {
@@ -2793,7 +3035,7 @@ function tipHTML() {
   if (w.flooded[cell]) L.push('<div class="bad">Under the sea</div>');
   if (!p) { L.push('<div class="dim">No one lives here</div>'); return L.join(''); }
   L.push(`<div><span class="dot" style="background:${css(polColor(p))}"></span>${esc(title(p))}</div>`);
-  L.push(`<div class="dim">${GOV_NAME[p.gov]} · ${ERA_NAMES[eraOf(p)]}</div>`);
+  L.push(`<div class="dim">${GOV_NAME[p.gov]} · ${ERA_NAMES[eraOf(p)]}${strainTag(p)}</div>`);
   L.push(`<div>${fmtPop(w.pop[cell])} live here · nation ${fmtPop(p.pop)}</div>`);
   const traits = [];
   const g = p.genes;
@@ -2842,7 +3084,7 @@ function updateNation() {
   if (!follow) return;
   const w = world, live = polOf(w, follow.id), p = live ?? follow.last;
   const H = [`<div class="row"><span class="nt"><span class="dot" style="background:${css(polColor(p))}"></span>${esc(title(p))}</span><span class="dim sub">${live ? (follow.lock ? 'F lets go' : 'F re-centres') : ''}</span></div>`];
-  H.push(`<div class="sub dim">${GOV_NAME[p.gov]} · ${regionOf(w, p.cap)} · ${ERA_NAMES[eraOf(p)]}</div>`);
+  H.push(`<div class="sub dim">${GOV_NAME[p.gov]} · ${regionOf(w, p.cap)} · ${ERA_NAMES[eraOf(p)]}${strainTag(p)}</div>`);
   if (!live) {
     const heir = follow.gone?.heir != null ? polOf(w, follow.gone.heir) : null;
     H.push(`<div class="bad">Gone in year ${(follow.gone?.year ?? w.year).toLocaleString()}${heir ? `, absorbed by ${esc(title(heir))}. Following them next` : ''}</div>`);
@@ -3046,7 +3288,7 @@ function recapHTML(w) {
   // the story in moments: firsts and catastrophes, thinned to fit
   const firsts = RECAP_TECHS.map(id => ({ m: w.milestones.find(x => x.id === id), t: TECH[id] })).filter(x => x.m)
     .map(({ m, t }) => ({ year: m.year, kind: 'tech', text: `First ${t.name.toLowerCase()}, in ${m.where}` }));
-  const cats = w.stats.catastrophes.map(c => ({ year: c.year, kind: /won|deflected|partnership|stewardship|contained/i.test(c.name) ? 'good' : 'bad', text: c.name }));
+  const cats = w.stats.catastrophes.map(c => ({ year: c.year, kind: /won|deflected|partnership|stewardship|contained|rebuilt/i.test(c.name) ? 'good' : 'bad', text: c.name }));
   const thin = (list, k) => list.length <= k ? list : Array.from({ length: k }, (_, j) => list[Math.round(j * (list.length - 1) / (k - 1))]);
   const nc = Math.min(4, cats.length);
   const moments = [...thin(firsts, 9 - nc), ...thin(cats, nc)].sort((a, b) => a.year - b.year);
