@@ -2931,6 +2931,8 @@ const cap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
 const esc = s => String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
 const hash = n => { n = Math.imul(n ^ (n >>> 16), 0x45d9f3b); n = Math.imul(n ^ (n >>> 16), 0x45d9f3b); return ((n ^ (n >>> 16)) >>> 0) / 4294967296; };
 const DARK = PALETTE.mode === 'dark';
+// weighted pick for the view's own decoration: uses random(), so the shared world never sees it
+const viewPickW = (items, weight) => { let t = 0; for (const it of items) t += weight(it); let r = random() * t; for (const it of items) { r -= weight(it); if (r <= 0) return it; } return items[items.length - 1]; };
 
 let E, world = null, pristine = false, speedIdx = 0, yearAcc = 0, uiTimer = 0, paintTimer = 0, lightTimer = 0, saveTimer = 10;
 let autoplay = saved.get('autoplay', true), autoTimer = 0, mapMode = 'earth', worldsLog = saved.get('worlds', []);
@@ -3347,7 +3349,7 @@ function animate(dt, t) {
   const shp = V.ships.geometry.attributes.position;
   V.shipList.forEach((o, k) => {
     if (!o.on && busy && random() < busy * dt * 0.8 && !dead) {
-      const lit = world.pols.length ? pickW(world.pols.filter(p => has(p, 'rocketry')), p => p.pop) : null;
+      const lit = world.pols.length ? viewPickW(world.pols.filter(p => has(p, 'rocketry')), p => p.pop) : null;   // never the sim's rnd(): it would fork the world per viewer
       if (lit) {
         o.on = true; o.t = 0; o.from = lit.cap;
         const r = random();
@@ -3637,7 +3639,8 @@ function buildSystem() {
     s.scale.setScalar(0.5); s.visible = false; S.root.add(s); S.ships.push({ s, t: 0, on: false, from: new THREE.Vector3(), dir: new THREE.Vector3() });
   }
   S.cam = { yaw: 0.5, pitch: 0.75, dist: 46, target: new THREE.Vector3() };
-  S.root.visible = true; S.light.visible = true; renderer.compile(scene, camera); S.root.visible = false; S.light.visible = false;
+  // compile under the planets view's own lights (the point sun alone), so the first O press doesn't stall on shaders
+  S.root.visible = true; S.light.visible = true; sun.visible = false; renderer.compile(scene, camera); S.root.visible = false; S.light.visible = false; sun.visible = true;
   S.earthCam = null;
 }
 
@@ -4532,6 +4535,9 @@ function draw(dt) {
   const now = performance.now(), realDt = (now - lastReal) / 1000;
   lastReal = now;
   if (realDt > 0.25) catchUp(realDt - dt);
+  // slow frames (a weak GPU, a big or DisplayLink screen): draw fewer pixels rather than crawl
+  if (realDt < 0.25) V.ft = (V.ft ?? 16) * 0.97 + realDt * 1000 * 0.03;
+  if (V.ft > 45 && renderer.getPixelRatio() > 1) { renderer.setPixelRatio(Math.max(1, renderer.getPixelRatio() - 0.5)); V.ft = 16; }
   if (LIVE && world) liveFrame();
   if (!world) return;
   const t = now / 1000;
@@ -4625,7 +4631,7 @@ function screenInput(code) {
 // first load: pick up a saved world, or roll a new one to show behind the title
 speedIdx = clamp(saved.get('speed', 0), 0, 3);
 function initialWorld() {
-  if (launchParam('debug')) window.ER = { V, get world() { return world; }, setSystemView, screenOf: id => { const v = V.sys.bodies[id].pos.clone().project(camera); return [Math.round((v.x + 1) / 2 * innerWidth), Math.round((1 - v.y) / 2 * innerHeight)]; }, get cam() { return { yaw, pitch, dist }; }, set dist(v) { dist = v; } };
+  if (launchParam('debug')) window.ER = { V, get world() { return world; }, get live() { return live; }, setSystemView, screenOf: id => { const v = V.sys.bodies[id].pos.clone().project(camera); return [Math.round((v.x + 1) / 2 * innerWidth), Math.round((1 - v.y) / 2 * innerHeight)]; }, get cam() { return { yaw, pitch, dist }; }, set dist(v) { dist = v; } };
   if (LIVE) return liveJoin();
   world = loadWorld();
   if (!world) freshWorld(); else pristine = true;
